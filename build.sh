@@ -15,6 +15,11 @@
 #   TAG       image tag  (default: derived from images.env versions + arch).
 #   PUSH      push the OCI image (default false -> load into local daemon).
 #   MEDIA     also build install media into ./output (default false).
+#
+# Outputs (in ./output): the built media (*.iso / *.raw) + *.sha256 checksums,
+# output/version (bare base version, shared across arches), and when PUSH=true
+# output/image.ref (pushed repo@digest). Blob-signing of media is done by CI
+# (needs cosign + OIDC), not here.
 set -euo pipefail
 cd "$(dirname "$0")"
 # shellcheck source=images.env
@@ -31,14 +36,17 @@ case "$ARCH" in
   *) echo "ARCH must be amd64 or arm64, got '$ARCH'" >&2; exit 2 ;;
 esac
 
-# Tag: base version string (from the pinned tag) + arch, so a base bump
-# produces a new, traceable image tag. e.g. v3.7.2-k3s-v1.35.0-k3s3-amd64
+# Version: base version string (from the pinned tag), shared across arches.
+# e.g. v3.7.2-k3s-v1.35.0-k3s3. The per-arch OCI tag appends -<arch>; the
+# release job reuses this bare version (written to output/version) for its
+# rolling <version> tag.
 VERSION="$(printf '%s' "$BASE" | sed -E 's/.*:[0-9.]+-standard-[a-z0-9]+-[a-z0-9]+-(v.*)@sha256:.*/\1/')"
 TAG="${TAG:-${VERSION}-${ARCH}}"
 IMAGE="${REGISTRY}:${TAG}"
+mkdir -p output
+printf '%s\n' "$VERSION" > output/version
 
 echo ">> Building ${IMAGE} (base ${BASE})"
-mkdir -p output
 # Always --load so the image is in the local docker daemon: auroraboot's
 # `oci:` media build reads from there. (buildx can't --push and --load in one
 # invocation, and --push alone leaves nothing local for auroraboot to read —
@@ -65,7 +73,6 @@ fi
 
 # Build install media from the just-built image via the local docker daemon.
 # amd64 -> ISO (default), arm64 -> RAW SD image (disk.raw + arch).
-mkdir -p output
 echo ">> Building install media for ${ARCH} into ./output"
 docker run --rm --privileged \
   -v /var/run/docker.sock:/var/run/docker.sock \
@@ -76,6 +83,17 @@ docker run --rm --privileged \
   --set "state_dir=/output" \
   --set "container_image=oci:${IMAGE}" \
   "${MEDIA_SET[@]}"
+
+# Ensure every media file has a .sha256 next to it. auroraboot emits one for
+# the ISO; generate any that are missing (e.g. the RPi .raw) so checksums are
+# uniform regardless of auroraboot's per-artifact behavior. Written with a
+# bare filename (no path) so `sha256sum -c` works from the output dir.
+( cd output
+  shopt -s nullglob
+  for f in *.iso *.raw; do
+    [ -f "${f}.sha256" ] || sha256sum "$f" > "${f}.sha256"
+  done
+)
 
 echo ">> Artifacts in ./output:"
 ls -lh output
