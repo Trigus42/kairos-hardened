@@ -38,11 +38,15 @@ jobs:
       # Build install media (ISO/RAW) too.
       MEDIA: "true"
       ARCH: ${{ matrix.arch }}
-      REGISTRY: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # ghcr repo names must be lowercase; github.repository can contain
+      # uppercase (e.g. Trigus42/…). Lowercase it once.
+      - name: Set registry
+        run: echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 

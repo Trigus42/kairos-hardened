@@ -1,7 +1,10 @@
+# check=skip=InvalidDefaultArgInFrom
 # Hardened Kairos + K3s image.
 #
 # BASE_IMAGE is passed per-arch by build.sh (pinned tag + sha256 digest).
-# Do not hardcode a default: an unpinned build is a supply-chain hole.
+# Intentionally no default: an unpinned/empty base must fail the build loudly,
+# not silently pull a stale or wrong image. (Skips the buildx lint warning
+# that wants a default here.)
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
