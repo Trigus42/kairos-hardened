@@ -38,22 +38,22 @@ TAG="${TAG:-${VERSION}-${ARCH}}"
 IMAGE="${REGISTRY}:${TAG}"
 
 echo ">> Building ${IMAGE} (base ${BASE})"
-LOAD_OR_PUSH="--load"
-[ "$PUSH" = "true" ] && LOAD_OR_PUSH="--push"
 mkdir -p output
+# Always --load so the image is in the local docker daemon: auroraboot's
+# `oci:` media build reads from there. (buildx can't --push and --load in one
+# invocation, and --push alone leaves nothing local for auroraboot to read —
+# it then tries the remote registry and, for a private ghcr repo, fails auth.)
 docker buildx build \
   --platform "$PLATFORM" \
   --build-arg "BASE_IMAGE=${BASE}" \
   --tag "$IMAGE" \
   --provenance=false \
-  --metadata-file output/buildx-metadata.json \
-  $LOAD_OR_PUSH \
+  --load \
   .
 
-# Expose the pushed image by digest (repo@sha256:...) for downstream signing.
-# Kept in build.sh so it stays portable; CI just reads the file.
+# Push separately, then record the pushed ref by digest for downstream signing.
 if [ "$PUSH" = "true" ]; then
-  DIGEST="$(sed -n 's/.*"containerimage.digest": *"\(sha256:[a-f0-9]*\)".*/\1/p' output/buildx-metadata.json)"
+  DIGEST="$(docker push "$IMAGE" | sed -n 's/.*digest: \(sha256:[a-f0-9]*\).*/\1/p')"
   printf '%s@%s\n' "$REGISTRY" "$DIGEST" > output/image.ref
   echo ">> Pushed $(cat output/image.ref)"
 fi
