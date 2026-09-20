@@ -17,7 +17,26 @@ concurrency:
 permissions: {}
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Portable: fetch a pinned shellcheck (don't assume the runner has it).
+      # -x follows the sourced images.env.
+      - name: shellcheck
+        env:
+          SC_VERSION: v0.11.0
+        run: |
+          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/${SC_VERSION}/shellcheck-${SC_VERSION}.linux.x86_64.tar.xz" \
+            | tar -xJ --strip-components=1 "shellcheck-${SC_VERSION}/shellcheck"
+          ./shellcheck -x build.sh
+
   build:
+    needs: lint
     # Native runner per arch: no QEMU, real raw-image builds at full speed.
     runs-on: ${{ matrix.runner }}
     permissions:
