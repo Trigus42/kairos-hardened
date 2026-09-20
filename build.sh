@@ -3,8 +3,9 @@
 # generate install media (ISO for amd64, RAW SD image for arm64/rpi4).
 #
 # CI-agnostic: all logic lives here, the CI file only sets env + calls this.
-# Needs: docker (with buildx), the local docker daemon socket (auroraboot
-# reads the built image via oci:).
+# Needs: docker (with buildx) + the local docker daemon socket (auroraboot
+# reads the built image via oci:), and zstd (media compression). All present
+# on GitHub's ubuntu runners; on other hosts install them.
 #
 # Usage:
 #   ARCH=amd64|arm64 [REGISTRY=...] [PUSH=true] [MEDIA=true] ./build.sh
@@ -16,10 +17,10 @@
 #   PUSH      push the OCI image (default false -> load into local daemon).
 #   MEDIA     also build install media into ./output (default false).
 #
-# Outputs (in ./output): the built media (*.iso / *.raw) + *.sha256 checksums,
-# output/version (bare base version, shared across arches), and when PUSH=true
-# output/image.ref (pushed repo@digest). Blob-signing of media is done by CI
-# (needs cosign + OIDC), not here.
+# Outputs (in ./output): zstd-compressed media (*.iso.zst / *.raw.zst) +
+# *.zst.sha256 checksums, output/version (bare base version, shared across
+# arches), and when PUSH=true output/image.ref (pushed repo@digest).
+# Blob-signing of the compressed media is done by CI (needs cosign + OIDC).
 set -euo pipefail
 cd "$(dirname "$0")"
 # shellcheck source=images.env
@@ -84,14 +85,16 @@ docker run --rm --privileged \
   --set "container_image=oci:${IMAGE}" \
   "${MEDIA_SET[@]}"
 
-# Ensure every media file has a .sha256 next to it. auroraboot emits one for
-# the ISO; generate any that are missing (e.g. the RPi .raw) so checksums are
-# uniform regardless of auroraboot's per-artifact behavior. Written with a
-# bare filename (no path) so `sha256sum -c` works from the output dir.
+# Compress each media file with zstd (raw images are mostly empty partition
+# space and shrink hugely), then checksum the COMPRESSED artifact — that is
+# what gets released, downloaded and verified before decompressing to flash.
+# Drop the uncompressed media and any stale checksum auroraboot emitted for it.
 ( cd output
   shopt -s nullglob
   for f in *.iso *.raw; do
-    [ -f "${f}.sha256" ] || sha256sum "$f" > "${f}.sha256"
+    zstd -q --rm -19 -T0 "$f"      # -> $f.zst, removes $f (-T0 = all cores)
+    rm -f "${f}.sha256"            # stale checksum of the uncompressed file
+    sha256sum "${f}.zst" > "${f}.zst.sha256"  # bare filename for `sha256sum -c`
   done
 )
 

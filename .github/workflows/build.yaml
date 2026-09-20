@@ -70,11 +70,13 @@ jobs:
 
       - name: Sign media (keyless)
         if: env.PUSH == 'true'
-        # Sign each media file and its checksum; the .sigstore.json bundle is
-        # uploaded next to the artifact and verified with cosign verify-blob.
+        # Sign the compressed media only (the artifact users download). Its
+        # signature binds the exact bytes, so the .sha256 (a convenience for
+        # `sha256sum -c`) needs no separate signature. Bundle is uploaded next
+        # to the artifact and verified with cosign verify-blob.
         run: |
           shopt -s nullglob
-          for f in output/*.iso output/*.raw output/*.sha256; do
+          for f in output/*.zst; do
             cosign sign-blob --yes --bundle "${f}.sigstore.json" "$f"
           done
 
@@ -87,9 +89,8 @@ jobs:
         with:
           name: media-${{ matrix.arch }}
           path: |
-            output/*.iso
-            output/*.raw
-            output/*.sha256
+            output/*.zst
+            output/*.zst.sha256
             output/*.sigstore.json
             output/version
             output/image.ref

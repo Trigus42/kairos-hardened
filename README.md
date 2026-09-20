@@ -49,25 +49,30 @@ Each build publishes three **rolling** tags (all move; none is immutable):
 | `<version>` (e.g. `v3.7.2-k3s-v1.35.0-k3s3`) | newest build of that Kairos/K3s version |
 | `<version>-<short-sha>` | newest build for that commit |
 
-Each release carries the `.iso` (amd64) / `.raw` (arm64), a `.sha256` checksum, and a cosign `.sigstore.json` bundle per file. The **OCI image digest** (in the release notes) is the immutable anchor — pin it for reproducibility; the tags roll. The last 8 `<version>-<sha>` releases are kept, older ones pruned.
+Each release carries the **zstd-compressed** media — `.iso.zst` (amd64) / `.raw.zst` (arm64) — with a `.zst.sha256` checksum and a cosign `.zst.sigstore.json` bundle per file. Raw images are mostly empty partition space and shrink hugely; compression is for download speed (releases have no storage/bandwidth cost). The **OCI image digest** (in the release notes) is the immutable anchor — pin it for reproducibility; the tags roll. The last 8 `<version>-<sha>` releases are kept, older ones pruned.
 
-Fetch the newest media:
+The cosign signature is over the compressed artifact you download, so it proves both integrity and authenticity; the `.sha256` is just an unsigned convenience for a quick `sha256sum -c`.
+
+Fetch, verify, and decompress the newest media:
 
 ```sh
 gh release download latest --repo <owner>/kairos-hardened
-sha256sum -c kairos-*.sha256
+sha256sum -c kairos-*.zst.sha256
 cosign verify-blob \
-  --bundle kairos-*.iso.sigstore.json \
+  --bundle kairos-*.iso.zst.sigstore.json \
   --certificate-identity-regexp '^https://github.com/<owner>/kairos-hardened/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  kairos-*.iso
+  kairos-*.iso.zst
+zstd -d kairos-*.iso.zst      # -> the .iso to flash
 ```
 
 Verify the OCI image the same way with `cosign verify --certificate-identity-regexp ... --certificate-oidc-issuer ... <image>`.
 
 ## Flashing
 
-- **RPi 4:** `dd` the `.raw` to the SD card (`dd if=... of=/dev/sdX bs=10M oflag=sync status=progress`), drop a `cloud-config.yaml` into the `COS_OEM` partition as `90_custom.yaml`.
+Decompress first (`zstd -d …`), then:
+
+- **RPi 4:** `dd` the `.raw` to the SD card (`dd if=... of=/dev/sdX bs=10M oflag=sync status=progress`), drop a `cloud-config.yaml` into the `COS_OEM` partition as `90_custom.yaml`. (`zstd -d` can pipe straight to `dd`: `zstd -dc kairos-*.raw.zst | dd of=/dev/sdX bs=10M oflag=sync status=progress`.)
 - **x86:** write the `.iso` to USB; boot installs A/B to disk.
 
 Node join (K3s token, cluster identity, Longhorn disk re-adoption, Submariner gateway) is cluster config, not OS config — tracked in the infra repo.
