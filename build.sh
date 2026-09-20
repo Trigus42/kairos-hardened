@@ -40,13 +40,23 @@ IMAGE="${REGISTRY}:${TAG}"
 echo ">> Building ${IMAGE} (base ${BASE})"
 LOAD_OR_PUSH="--load"
 [ "$PUSH" = "true" ] && LOAD_OR_PUSH="--push"
+mkdir -p output
 docker buildx build \
   --platform "$PLATFORM" \
   --build-arg "BASE_IMAGE=${BASE}" \
   --tag "$IMAGE" \
   --provenance=false \
+  --metadata-file output/buildx-metadata.json \
   $LOAD_OR_PUSH \
   .
+
+# Expose the pushed image by digest (repo@sha256:...) for downstream signing.
+# Kept in build.sh so it stays portable; CI just reads the file.
+if [ "$PUSH" = "true" ]; then
+  DIGEST="$(sed -n 's/.*"containerimage.digest": *"\(sha256:[a-f0-9]*\)".*/\1/p' output/buildx-metadata.json)"
+  printf '%s@%s\n' "$REGISTRY" "$DIGEST" > output/image.ref
+  echo ">> Pushed $(cat output/image.ref)"
+fi
 
 if [ "$MEDIA" != "true" ]; then
   echo ">> MEDIA!=true, skipping install-media build."
