@@ -1,0 +1,16 @@
+[settings]
+lockfile = true
+
+[tools]
+shellcheck = "latest"
+# act runs the GitHub Actions workflow locally; zizmor audits it.
+act = "latest"
+"pipx:zizmor" = "latest"
+
+[tasks.lint]
+description = "Lint build.sh (-x follows the sourced images.env)"
+run = "shellcheck -x build.sh"
+
+[tasks.audit-ci]
+description = "Audit the GitHub Actions workflow with zizmor"
+run = "zizmor .github/workflows/build.yaml"
