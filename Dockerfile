@@ -41,11 +41,6 @@ RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
 COPY --from=efi /usr/share/efi/ /usr/share/efi/
 COPY --from=efi /usr/lib/grub/${EFI_ARCH}-efi/ /usr/lib/grub/${EFI_ARCH}-efi/
 
-RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
-    /kairos-init --stage init --model "$MODEL" \
-        --provider k3s --provider-k3s-version "$K3S_VERSION" \
-        --version "$IMAGE_VERSION"
-
 # AppArmor activation still requires the lsm=apparmor boot argument.
 # Hardware/storage packages are generic; no cluster or network configuration.
 # zram-init must stay disabled and unsized: its packaged defaults also mount
@@ -57,6 +52,13 @@ RUN apk add --no-cache apparmor apparmor-profiles apparmor-utils \
     rc-update add apparmor boot && \
     printf 'num_devices=0\n' > /etc/conf.d/zram-init && \
     if [ "$TARGETARCH" = amd64 ]; then apk add --no-cache amd-ucode; fi
+
+# Generate the initrd only after hardware firmware is present; network boot
+# needs the NIC firmware before it can download the live root filesystem.
+RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
+    /kairos-init --stage init --model "$MODEL" \
+        --provider k3s --provider-k3s-version "$K3S_VERSION" \
+        --version "$IMAGE_VERSION"
 
 COPY scripts/verify-image.sh /usr/libexec/verify-kairos-image
 RUN sh /usr/libexec/verify-kairos-image "$K3S_VERSION" "$TARGETARCH" "$IMAGE_VERSION" "$K3S_SHA256"

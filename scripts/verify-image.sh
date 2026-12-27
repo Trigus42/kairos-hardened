@@ -62,6 +62,12 @@ for config in /boot/config-*; do
 done
 
 if [ "$arch" = amd64 ]; then
+    # Verify the boot artifact, not only the installed rootfs packages.
+    initrd_files=$(mktemp)
+    trap 'rm -f "$initrd_files"' EXIT HUP INT TERM
+    gzip -dc /boot/initrd | cpio -t > "$initrd_files"
+    grep -Eq '^(usr/)?lib/firmware/rtl_nic/[^/]+$' "$initrd_files"
+    grep -Eq '^(usr/)?lib/modules/[^/]+/kernel/drivers/net/ethernet/realtek/r8169\.ko' "$initrd_files"
     # Firmware filenames can be compressed by the distribution.
     set -- /lib/firmware/amdgpu/*
     test -f "$1"
