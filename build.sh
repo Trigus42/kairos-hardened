@@ -3,7 +3,7 @@
 # generate install media (ISO for amd64, RAW SD image for arm64/rpi4).
 #
 # CI-agnostic: all logic lives here, the CI file only sets env + calls this.
-# Needs: docker (with buildx) + the local docker daemon socket (auroraboot
+# Needs: jq, docker (with buildx) + the local docker daemon socket (auroraboot
 # reads the built image via oci:), and zstd (media compression). All present
 # on GitHub's ubuntu runners; on other hosts install them.
 #
@@ -18,8 +18,9 @@
 #   MEDIA     also build install media into ./output (default false).
 #
 # Outputs (in ./output): zstd-compressed media (*.iso.zst / *.raw.zst) +
-# *.zst.sha256 checksums, output/version (bare base version, shared across
-# arches), and when PUSH=true output/image.ref (pushed repo@digest).
+# *.zst.sha256 checksums, output/version (OS + selected K3s, shared across
+# arches), and when PUSH=true output/image.ref (pushed repo@digest) and
+# output/provenance.json (BuildKit provenance predicate for cosign attestation).
 # Blob-signing of the compressed media is done by CI (needs cosign + OIDC).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -32,37 +33,64 @@ PUSH="${PUSH:-false}"
 MEDIA="${MEDIA:-false}"
 
 case "$ARCH" in
-  amd64) BASE="$BASE_AMD64"; PLATFORM="linux/amd64"; MEDIA_SET=() ;;
-  arm64) BASE="$BASE_ARM64"; PLATFORM="linux/arm64"; MEDIA_SET=(--set "disk.raw=true" --set "arch=arm64") ;;
+  amd64) BASE="$BASE_AMD64"; K3S="$K3S_AMD64"; EFI="$EFI_AMD64"; EFI_ARCH=x86_64; MODEL=generic; PLATFORM="linux/amd64"; MEDIA_SET=() ;;
+  arm64) BASE="$BASE_ARM64"; K3S="$K3S_ARM64"; EFI="$EFI_ARM64"; EFI_ARCH=arm64; MODEL=rpi4; PLATFORM="linux/arm64"; MEDIA_SET=(--set "disk.raw=true" --set "arch=arm64") ;;
   *) echo "ARCH must be amd64 or arm64, got '$ARCH'" >&2; exit 2 ;;
 esac
 
-# Version: base version string (from the pinned tag), shared across arches.
-# e.g. v3.7.2-k3s-v1.35.0-k3s3. The per-arch OCI tag appends -<arch>; the
-# release job reuses this bare version (written to output/version) for its
-# rolling <version> tag.
-VERSION="$(printf '%s' "$BASE" | sed -E 's/.*:[0-9.]+-standard-[a-z0-9]+-[a-z0-9]+-(v.*)@sha256:.*/\1/')"
+K3S_VERSION="${K3S%@sha256:*}"
+K3S_SHA256="${K3S##*@sha256:}"
+if [[ "${K3S_AMD64%@sha256:*}" != "${K3S_ARM64%@sha256:*}" ]]; then
+  echo "K3s versions must match across architectures" >&2
+  exit 2
+fi
+if [[ ! "$K3S_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$ || ! "$K3S_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+  echo "Expected pinned stable K3s release and SHA256" >&2
+  exit 2
+fi
+
+# Release identity follows the Factory and selected K3s, not the base distro.
+KAIROS_VERSION="${KAIROS_INIT##*:v}"
+KAIROS_VERSION="v${KAIROS_VERSION%@sha256:*}"
+VERSION="${KAIROS_VERSION}-k3s-${K3S_VERSION//+/-}"
 TAG="${TAG:-${VERSION}-${ARCH}}"
 IMAGE="${REGISTRY}:${TAG}"
 mkdir -p output
+# A failed or local-only rebuild must not leave an earlier digest to sign.
+rm -f output/image.ref output/provenance.json
 printf '%s\n' "$VERSION" > output/version
 
 echo ">> Building ${IMAGE} (base ${BASE})"
-# Always --load so the image is in the local docker daemon: auroraboot's
-# `oci:` media build reads from there. (buildx can't --push and --load in one
-# invocation, and --push alone leaves nothing local for auroraboot to read —
-# it then tries the remote registry and, for a private ghcr repo, fails auth.)
-docker buildx build \
+# --load keeps the image local for AuroraBoot. Docker's classic image store
+# cannot load embedded attestations. Export full build-record provenance via
+# metadata instead (independent of --provenance), then attest it in CI.
+BUILDX_METADATA_PROVENANCE=max docker buildx build \
   --platform "$PLATFORM" \
   --build-arg "BASE_IMAGE=${BASE}" \
+  --build-arg "KAIROS_INIT_IMAGE=${KAIROS_INIT}" \
+  --build-arg "EFI_IMAGE=${EFI}" \
+  --build-arg "EFI_ARCH=${EFI_ARCH}" \
+  --build-arg "MODEL=${MODEL}" \
+  --build-arg "K3S_VERSION=${K3S_VERSION}" \
+  --build-arg "K3S_SHA256=${K3S_SHA256}" \
+  --build-arg "IMAGE_VERSION=${VERSION}" \
   --tag "$IMAGE" \
+  --metadata-file output/build-metadata.json \
   --provenance=false \
   --load \
   .
 
 # Push separately, then record the pushed ref by digest for downstream signing.
 if [ "$PUSH" = "true" ]; then
+  # Extract provenance before publishing; never publish without a predicate.
+  jq -e --arg platform "$PLATFORM" \
+    '(."buildx.build.provenance" // .["buildx.build.provenance/" + $platform]) | select(.buildType == "https://mobyproject.org/buildkit@v1")' \
+    output/build-metadata.json > output/provenance.json
   DIGEST="$(docker push "$IMAGE" | sed -n 's/.*digest: \(sha256:[a-f0-9]*\).*/\1/p')"
+  if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+    echo "docker push did not return a single SHA256 digest" >&2
+    exit 1
+  fi
   printf '%s@%s\n' "$REGISTRY" "$DIGEST" > output/image.ref
   echo ">> Pushed $(cat output/image.ref)"
 fi

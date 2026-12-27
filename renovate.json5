@@ -8,10 +8,8 @@
 
   // Pin + update container images in images.env
   //   KEY=repo:tag@sha256:digest
-  // Each KEY becomes its own depName so the two Kairos base images can carry
-  // an arch-locked version filter (see packageRules), while packageName stays
-  // the real repo Renovate queries. auroraboot has no KEY suffix rule and
-  // just gets digest+tag pinning from the default docker versioning.
+  // Separate keys keep both architecture inputs and Factory/media tooling
+  // updated together while packageName identifies the actual registry repo.
   customManagers: [
     {
       customType: 'regex',
@@ -21,29 +19,50 @@
       ],
       datasourceTemplate: 'docker',
     },
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/(^|/)images\\.env$/'],
+      matchStrings: [
+        '(?<depName>K3S_(?:AMD64|ARM64))=(?<currentValue>v[^@\\s]+)@sha256:(?<currentDigest>[a-f0-9]{64})',
+      ],
+      packageNameTemplate: 'k3s-io/k3s',
+      datasourceTemplate: 'github-release-attachments',
+      versioningTemplate: 'regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$',
+    },
   ],
 
   packageRules: [
-    // The Kairos base tag is not semver and has two independent version axes
-    // (Kairos OS vX.Y.Z and K3s/K8s vA.B.C plus a -k3sN suffix), which move
-    // independently across releases. `loose` versioning sorts the whole tag
-    // by its numeric sequence, so bumps on ANY axis are detected. arch/model
-    // is not numeric, so loose would happily cross amd64<->arm64 — the
-    // allowedVersions regex pins each image to its own arch/model so it never
-    // does. Both base images move together as one PR.
+    // Track latest stable Kubernetes releases; include k3sN in ordering.
+    // Known digests identify each architecture's binary in the official
+    // checksum manifests, so Renovate updates both pins in one PR.
     {
-      matchDatasources: ['docker'],
-      matchDepNames: ['BASE_AMD64'],
-      versioning: 'loose',
-      allowedVersions: '/standard-amd64-generic/',
-      groupName: 'kairos base',
+      matchDatasources: ['github-release-attachments'],
+      matchDepNames: ['K3S_AMD64', 'K3S_ARM64'],
+      groupName: 'k3s binaries',
     },
     {
       matchDatasources: ['docker'],
-      matchDepNames: ['BASE_ARM64'],
+      matchDepNames: ['BASE_AMD64', 'BASE_ARM64'],
+      groupName: 'alpine base',
+    },
+    {
+      matchDatasources: ['docker'],
+      matchDepNames: ['EFI_AMD64'],
       versioning: 'loose',
-      allowedVersions: '/standard-arm64-rpi4/',
-      groupName: 'kairos base',
+      allowedVersions: '/-core-amd64-generic-/',
+      groupName: 'efi bootloader components',
+    },
+    {
+      matchDatasources: ['docker'],
+      matchDepNames: ['EFI_ARM64'],
+      versioning: 'loose',
+      allowedVersions: '/-core-arm64-generic-/',
+      groupName: 'efi bootloader components',
+    },
+    {
+      matchDatasources: ['docker'],
+      matchDepNames: ['KAIROS_INIT', 'AURORABOOT'],
+      groupName: 'kairos factory and media',
     },
   ],
 }

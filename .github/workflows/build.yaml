@@ -68,6 +68,10 @@ jobs:
         if: env.PUSH == 'true'
         run: cosign sign --yes "$(cat output/image.ref)"
 
+      - name: Attest image provenance (keyless)
+        if: env.PUSH == 'true'
+        run: cosign attest --yes --type slsaprovenance02 --predicate output/provenance.json "$(cat output/image.ref)"
+
       - name: Sign media (keyless)
         if: env.PUSH == 'true'
         # Sign the compressed media only (the artifact users download). Its

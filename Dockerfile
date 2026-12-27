@@ -1,15 +1,62 @@
 # check=skip=InvalidDefaultArgInFrom
-# Hardened Kairos + K3s image.
-#
-# BASE_IMAGE is passed per-arch by build.sh (pinned tag + sha256 digest).
-# Intentionally no default: an unpinned/empty base must fail the build loudly,
-# not silently pull a stale or wrong image. (Skips the buildx lint warning
-# that wants a default here.)
+# All image inputs come from pinned images.env via build.sh.
 ARG BASE_IMAGE
+ARG KAIROS_INIT_IMAGE
+ARG EFI_IMAGE
+FROM ${KAIROS_INIT_IMAGE} AS kairos-init
+FROM ${EFI_IMAGE} AS efi
 FROM ${BASE_IMAGE}
 
-# Layer AppArmor userland + boot service onto the Alpine base.
-# The base ships no AppArmor tools; the `lsm=apparmor` kernel arg is set at
-# boot/cloud-init time, not here (Dockerfile can't set kernel cmdline).
-RUN apk add --no-cache apparmor apparmor-profiles apparmor-utils && \
-    rc-update add apparmor boot
+ARG TARGETARCH
+ARG MODEL
+ARG K3S_VERSION
+ARG K3S_SHA256
+ARG IMAGE_VERSION
+ARG EFI_ARCH
+
+# Download the pinned official binary ourselves. The provider then installs
+# its standard server/agent services without re-downloading the executable.
+RUN set -eu; \
+    apk add --no-cache curl ca-certificates linux-firmware-none; \
+    case "$TARGETARCH" in amd64) asset=k3s ;; arm64) asset=k3s-arm64 ;; *) exit 1 ;; esac; \
+    test -n "$K3S_VERSION"; test -n "$K3S_SHA256"; \
+    curl --fail --location --silent --show-error \
+        "https://github.com/k3s-io/k3s/releases/download/${K3S_VERSION}/${asset}" \
+        --output /tmp/k3s; \
+    printf '%s  /tmp/k3s\n' "$K3S_SHA256" | sha256sum -c -; \
+    chmod 0755 /tmp/k3s; \
+    mv /tmp/k3s /usr/bin/k3s
+
+# Official Kairos Factory flow. Alpine keeps OpenRC; model selects generic
+# amd64 or the Raspberry Pi kernel/firmware. Both stages use matching inputs.
+# Upstream verifies its service installer against K3s's published checksum.
+RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
+    INSTALL_K3S_SKIP_DOWNLOAD=true /kairos-init --stage install \
+        --model "$MODEL" --provider k3s --provider-k3s-version "$K3S_VERSION" \
+        --version "$IMAGE_VERSION"
+
+# SDK/agent EFI lookup accepts these genuine Hadron paths without changing
+# Alpine's identity. Copy AFTER distro package installation so GRUB and its
+# modules remain from the same donor. No Secure Boot enrollment is implied.
+COPY --from=efi /usr/share/efi/ /usr/share/efi/
+COPY --from=efi /usr/lib/grub/${EFI_ARCH}-efi/ /usr/lib/grub/${EFI_ARCH}-efi/
+
+RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
+    /kairos-init --stage init --model "$MODEL" \
+        --provider k3s --provider-k3s-version "$K3S_VERSION" \
+        --version "$IMAGE_VERSION"
+
+# AppArmor activation still requires the lsm=apparmor boot argument.
+# Hardware/storage packages are generic; no cluster or network configuration.
+# zram-init must stay disabled and unsized: its packaged defaults also mount
+# /tmp, which must not replace Kairos's hardened temporary filesystem.
+RUN apk add --no-cache apparmor apparmor-profiles apparmor-utils \
+        linux-firmware-amdgpu linux-firmware-rtw89 linux-firmware-rtl_nic linux-firmware-brcm \
+        open-iscsi open-iscsi-openrc nfs-utils nfs-utils-openrc \
+        zram-init zram-init-openrc iw iputils-arping && \
+    rc-update add apparmor boot && \
+    printf 'num_devices=0\n' > /etc/conf.d/zram-init && \
+    if [ "$TARGETARCH" = amd64 ]; then apk add --no-cache amd-ucode; fi
+
+COPY scripts/verify-image.sh /usr/libexec/verify-kairos-image
+RUN sh /usr/libexec/verify-kairos-image "$K3S_VERSION" "$TARGETARCH" "$IMAGE_VERSION" "$K3S_SHA256"
