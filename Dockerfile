@@ -53,6 +53,12 @@ RUN apk add --no-cache apparmor apparmor-profiles apparmor-utils \
     printf 'num_devices=0\n' > /etc/conf.d/zram-init && \
     if [ "$TARGETARCH" = amd64 ]; then apk add --no-cache amd-ucode; fi
 
+# Alpine coreutils provides sort under /usr/bin, while LVM's packaged
+# blkdeactivate hard-codes /bin/sort. Keep its real dependency checks intact.
+RUN test -x /usr/bin/sort && \
+    grep -Fq 'SORT_MNT=(/bin/sort -r -k 4)' /sbin/blkdeactivate && \
+    sed -i 's|SORT_MNT=(/bin/sort -r -k 4)|SORT_MNT=(/usr/bin/sort -r -k 4)|' /sbin/blkdeactivate
+
 # Generate the initrd only after hardware firmware is present; network boot
 # needs the NIC firmware before it can download the live root filesystem.
 RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \

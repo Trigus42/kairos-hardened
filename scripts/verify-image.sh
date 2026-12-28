@@ -9,6 +9,9 @@ expected_sha256=${4:?K3s checksum}
 for command in k3s apparmor_parser iscsiadm iscsid mount.nfs wpa_supplicant iw connmanctl arping timeout ip stat findmnt blkid mountpoint zramctl zram-init mkswap swapon; do
     command -v "$command" >/dev/null
 done
+# LVM's install preflight must find the real Alpine sort executable.
+test -x /usr/bin/sort
+grep -Fq 'SORT_MNT=(/usr/bin/sort -r -k 4)' /sbin/blkdeactivate
 # Factory must retain the verified executable, not replace it via its installer.
 printf '%s  /usr/bin/k3s\n' "$expected_sha256" | sha256sum -c -
 k3s --version | grep -F "k3s version $expected_version "
