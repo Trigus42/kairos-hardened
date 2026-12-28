@@ -60,5 +60,11 @@ RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
         --provider k3s --provider-k3s-version "$K3S_VERSION" \
         --version "$IMAGE_VERSION"
 
+# Keep Factory's init flow, but wait for carrier instead of choosing the first
+# Ethernet port. The helpers contain no deployment identities or credentials.
+COPY scripts/initrd-network.sh /usr/libexec/kairos-initrd-network
+COPY scripts/prepare-initrd.sh /usr/libexec/prepare-kairos-initrd
+RUN sh /usr/libexec/prepare-kairos-initrd
+
 COPY scripts/verify-image.sh /usr/libexec/verify-kairos-image
 RUN sh /usr/libexec/verify-kairos-image "$K3S_VERSION" "$TARGETARCH" "$IMAGE_VERSION" "$K3S_SHA256"

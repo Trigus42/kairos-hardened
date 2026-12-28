@@ -9,7 +9,7 @@ Two targets, one multi-arch pipeline:
 | K3s server (x86 control plane) | amd64 | `standard-amd64-generic` | ISO |
 | K3s agent (RPi 4, 1–2 GB) | arm64 | `standard-arm64-rpi4` | RAW SD image |
 
-Images use the official Kairos Factory with Alpine/OpenRC. They include AppArmor userland and its boot service, AMD and Realtek Wi-Fi firmware, iSCSI/NFS prerequisites, and disabled zram tooling. Activate AppArmor with `lsm=apparmor` and configure swap when provisioning nodes; machine-specific settings are not baked into the image.
+Images use the official Kairos Factory with Alpine/OpenRC. They include AppArmor userland and its boot service, AMD and Realtek Wi-Fi firmware, iSCSI/NFS prerequisites, and disabled zram tooling. The initrd includes Ethernet firmware and selects a carrier-connected port before DHCP, including on multi-NIC systems. Activate AppArmor with an `lsm=` list that includes `apparmor` and the other required LSMs, plus `apparmor=1`; configure swap when provisioning nodes. Machine-specific settings are not baked into the image.
 
 ## Versions
 
