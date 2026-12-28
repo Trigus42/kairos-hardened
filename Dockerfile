@@ -55,9 +55,11 @@ RUN apk add --no-cache apparmor apparmor-profiles apparmor-utils \
 
 # Alpine coreutils provides sort under /usr/bin, while LVM's packaged
 # blkdeactivate hard-codes /bin/sort. Keep its real dependency checks intact.
-RUN test -x /usr/bin/sort && \
+RUN test -x /usr/bin/sort && test -x /bin/mountpoint && \
     grep -Fq 'SORT_MNT=(/bin/sort -r -k 4)' /sbin/blkdeactivate && \
-    sed -i 's|SORT_MNT=(/bin/sort -r -k 4)|SORT_MNT=(/usr/bin/sort -r -k 4)|' /sbin/blkdeactivate
+    grep -Fq 'MOUNTPOINT="/usr/bin/mountpoint"' /sbin/blkdeactivate && \
+    sed -i -e 's|SORT_MNT=(/bin/sort -r -k 4)|SORT_MNT=(/usr/bin/sort -r -k 4)|' \
+        -e 's|MOUNTPOINT="/usr/bin/mountpoint"|MOUNTPOINT="/bin/mountpoint"|' /sbin/blkdeactivate
 
 # Generate the initrd only after hardware firmware is present; network boot
 # needs the NIC firmware before it can download the live root filesystem.

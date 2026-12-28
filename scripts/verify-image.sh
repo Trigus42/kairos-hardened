@@ -12,6 +12,8 @@ done
 # LVM's install preflight must find the real Alpine sort executable.
 test -x /usr/bin/sort
 grep -Fq 'SORT_MNT=(/usr/bin/sort -r -k 4)' /sbin/blkdeactivate
+test -x /bin/mountpoint
+grep -Fq 'MOUNTPOINT="/bin/mountpoint"' /sbin/blkdeactivate
 # Factory must retain the verified executable, not replace it via its installer.
 printf '%s  /usr/bin/k3s\n' "$expected_sha256" | sha256sum -c -
 k3s --version | grep -F "k3s version $expected_version "
