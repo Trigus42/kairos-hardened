@@ -6,10 +6,10 @@
     'helpers:pinGitHubActionDigests',
   ],
 
-  // Renovate merges only after CI succeeds, including both native builds.
-  // Platform automerge could merge unchecked PRs on an unprotected branch.
+  // GitHub merges eligible PRs as soon as protected build-checks succeeds.
+  // Keep that required check in main's branch protection; it gates both arches.
   automergeType: 'pr',
-  platformAutomerge: false,
+  platformAutomerge: true,
   ignoreTests: false,
   internalChecksAsSuccess: false,
   rebaseWhen: 'behind-base-branch',
