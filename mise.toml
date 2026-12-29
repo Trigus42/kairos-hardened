@@ -9,11 +9,11 @@ act = "latest"
 
 [tasks.lint]
 description = "Lint shell scripts (-x follows sourced files)"
-run = "shellcheck -x build.sh release.sh scripts/verify-image.sh scripts/initrd-network.sh scripts/prepare-initrd.sh tests/build.sh"
+run = "shellcheck -x build.sh release.sh scripts/verify-image.sh scripts/initrd-network.sh scripts/prepare-initrd.sh scripts/check-inputs.sh tests/build.sh tests/check-inputs.sh"
 
 [tasks.test]
 description = "Check build versioning and publication failure paths without Docker"
-run = "bash tests/build.sh"
+run = "bash tests/build.sh && bash tests/check-inputs.sh"
 
 [tasks.audit-ci]
 description = "Audit the GitHub Actions workflow with zizmor"

@@ -13,7 +13,9 @@ Images use the official Kairos Factory with Alpine/OpenRC. They include AppArmor
 
 ## Versions
 
-All version pins live in **`images.env`** (tag **and** sha256 digest). Renovate updates them automatically — both digests (rebased same-tag base) and the tag's two independent version axes (Kairos OS and K3s/K8s), arch-locked so an amd64 image never gets an arm64 tag. Nothing here needs a manual version bump.
+All version pins live in **`images.env`** (tag **and** sha256 digest). Renovate updates both same-tag digests and compatible releases, arch-locked so an amd64 image never gets an arm64 tag. K3s releases and their two binary checksums update together in one PR. Automatic updates stay within Kubernetes **1.37** and Alpine **3.25**; changing those release lines requires a manual pin/configuration update.
+
+Renovate auto-merges compatible updates only after CI passes: both native image/media builds must succeed. This includes K3s patch/build releases, Alpine patch releases, same-tag digest refreshes, Kairos Factory/media patch releases, and non-major GitHub Actions updates. Kairos minor/major, EFI version changes, and major action updates require manual compatibility review. Renovate has no configured hourly, concurrent-PR, or concurrent-branch limits and no update/merge time window; hosting-platform limits and Renovate's own execution cadence still apply. Renovate performs the merge itself rather than using GitHub's unchecked platform auto-merge. Require the **`build-checks`** status check in branch protection to enforce both architectures for all merges; the native job names are **`build (amd64)`** and **`build (arm64)`**.
 
 Current target: Kairos **v4.9.3**, Alpine **3.25.1**, and K3s **v1.37.4+k3s1**. Server and agent images share one Kubernetes minor. Official K3s binaries are checksum-verified before and after Factory initialization; check these versions against your deployment's compatibility requirements.
 
@@ -31,17 +33,23 @@ ARCH=arm64 PUSH=true MEDIA=true ./build.sh
 
 Env vars: `ARCH` (required, `amd64`|`arm64`), `REGISTRY`, `TAG`, `PUSH`, `MEDIA`. RAW/ISO builds need Docker + the daemon socket and run privileged (loop devices); `build.sh` handles the flags.
 
-Local checks are managed with `mise`: `mise run lint` (shellcheck), `mise run test` (publication failure paths), and `mise run audit-ci` (zizmor). Every image build also checks the selected K3s binary and required kernel features. `act` is available to run the workflow locally.
+Local checks are managed with `mise`: `mise run lint` (shellcheck), `mise run test` (publication failure paths and source-change detection), and `mise run audit-ci` (zizmor). Every image build also checks the selected K3s binary and required kernel features. `act` is available to run the workflow locally.
 
 ### CI
 
-`.github/workflows/build.yaml` runs each arch on its **native** runner (`ubuntu-latest` / `ubuntu-24.04-arm`) — no QEMU — builds and pushes the OCI image to `ghcr.io/<owner>/kairos-hardened`, keyless-signs the image and its build provenance with cosign, then keyless-signs the media and publishes it as GitHub Releases (`release.sh`). PRs build without pushing or releasing. Weekly schedule rebuilds to absorb rebased bases.
+`.github/workflows/build.yaml` runs each arch on its **native** runner (`ubuntu-latest` / `ubuntu-24.04-arm`) — no QEMU — builds and pushes the OCI image to `ghcr.io/<owner>/kairos-hardened`, keyless-signs the image and its build provenance with cosign, then keyless-signs the media and publishes it as GitHub Releases (`release.sh`). PRs build changed inputs without pushing or releasing. Pushes to `main` check immediately; the daily fallback checks at **03:00 UTC = fixed 04:00 CET (UTC+1 all year)**, not daylight-saving local time. GitHub may delay scheduled runs.
 
-Media goes to **Releases, not Actions artifacts**: releases have no size/bandwidth limit and don't count against the artifact/packages storage quota, whereas ~1.2 GB artifacts per arch would blow the Free/Pro quota on every weekly build.
+The source fingerprint covers pinned inputs, the Dockerfile, build/publication scripts and workflow, plus the Alpine main/community package indexes for both architectures on the selected release branch. CI compares it to **both** daily aliases' `org.opencontainers.image.source-fingerprint` labels. Unchanged inputs skip both image builds, signing, media generation, and releases; a missing alias or changed fingerprint rebuilds both architectures together. Registry errors fail the check rather than silently rebuilding or accepting stale inputs. The aggregate `build-checks` check passes an unchanged run only when the input check succeeds.
+
+When inputs change, the build disables Docker layer reuse and runs `apk upgrade --no-cache` before installing packages, so unchanged pinned base digests still receive available fixes from the selected Alpine repositories. Updating a base-image digest remains Renovate's job; rebuilding does not unpin or silently pull a newer base version.
+
+After a native build, image/provenance/media signing, and media artifact upload succeed on `main`, CI publishes **`daily-amd64`** or **`daily-arm64`** as a discovery alias. Each alias preserves that architecture's signed native manifest digest; it does not create a multi-architecture index and does not wait for the separate rolling GitHub Release. Use the image's `org.opencontainers.image.version` label and architecture to resolve `<version>-<arch>@sha256:<digest>` for deployment, then verify that exact digest. Aliases roll independently and are never published by PR builds; pin the resolved digest, not the alias. Consumers should upgrade and reboot only when that image digest differs from the already applied digest.
+
+Media goes to **Releases, not Actions artifacts**: releases have no size/bandwidth limit and don't count against the artifact/packages storage quota, whereas ~1.2 GB artifacts per arch would blow the Free/Pro quota on every daily build.
 
 ## Releases
 
-Each build publishes three **rolling** tags (all move; none is immutable):
+Each changed-input build publishes three **rolling GitHub Release** tags (all move; none is immutable); unchanged checks publish nothing:
 
 | Tag | Points to |
 |-----|-----------|

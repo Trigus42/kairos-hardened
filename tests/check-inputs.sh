@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Exercise source-change gating without contacting Alpine or GHCR.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/repo/scripts" "$work/repo/.github/workflows" "$work/bin"
+cp "$root/scripts/"*.sh "$work/repo/scripts/"
+cp "$root/Dockerfile" "$root/build.sh" "$root/images.env" "$root/release.sh" "$work/repo/"
+cp "$root/.github/workflows/build.yaml" "$work/repo/.github/workflows/"
+cat > "$work/curl.sh" <<'CURL'
+curl() {
+local out= url= status=200 body arch
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output) out="$2"; shift 2 ;;
+    --header|--write-out) shift 2 ;;
+    --*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+case "$url" in
+  */APKINDEX.tar.gz)
+    [[ "${INDEX_ERROR:-false}" != true ]] || exit 22
+    body="${INDEX_CONTENT:-stable} $url"
+    ;;
+  */token\?*)
+    [[ "${TOKEN_ERROR:-false}" != true ]] || exit 22
+    body='{"token":"test-token"}'
+    ;;
+  */manifests/daily-*)
+    arch="${url##*daily-}"
+    status="${MANIFEST_STATUS:-200}"
+    [[ "${MISSING_ARCH:-}" != "$arch" ]] || status=404
+    body="$(printf '{"config":{"digest":"sha256:%064d"}}' 1)"
+    ;;
+  */blobs/*)
+    [[ "${BLOB_ERROR:-false}" != true ]] || exit 22
+    body="$(jq -n --arg fingerprint "${PREVIOUS:-}" '{config:{Labels:{"org.opencontainers.image.source-fingerprint":$fingerprint}}}')"
+    ;;
+  *) echo "Unexpected URL: $url" >&2; exit 1 ;;
+esac
+if [ -n "$out" ]; then
+  printf '%s\n' "$body" > "$out"
+else
+  printf '%s\n' "$body"
+fi
+[[ "$url" != */manifests/* ]] || printf '%s' "$status"
+}
+CURL
+# shellcheck source=/dev/null
+source "$work/curl.sh"
+export -f curl
+export REGISTRY=ghcr.io/example/image GITHUB_OUTPUT="$work/output"
+run_check() {
+  : > "$GITHUB_OUTPUT"
+  bash "$work/repo/scripts/check-inputs.sh" > "$work/log" 2>&1
+}
+run_check
+grep -qx 'changed=true' "$GITHUB_OUTPUT"
+export PREVIOUS
+PREVIOUS="$(sed -n 's/^fingerprint=//p' "$GITHUB_OUTPUT")"
+run_check
+grep -qx 'changed=false' "$GITHUB_OUTPUT"
+
+# Either architecture missing must rebuild BOTH, even with a matching peer.
+for arch in amd64 arm64; do
+  MISSING_ARCH="$arch" run_check
+  grep -qx 'changed=true' "$GITHUB_OUTPUT"
+done
+
+# Repository fixes and build-source changes each invalidate otherwise same pins.
+INDEX_CONTENT=updated run_check
+grep -qx 'changed=true' "$GITHUB_OUTPUT"
+printf '\n# changed build input\n' >> "$work/repo/Dockerfile"
+run_check
+grep -qx 'changed=true' "$GITHUB_OUTPUT"
+cp "$root/Dockerfile" "$work/repo/Dockerfile"
+run_check
+grep -qx 'changed=false' "$GITHUB_OUTPUT"
+
+# Registry/index failures cannot become successful no-change or rebuild results.
+for status in 401 403 429 500; do
+  if MANIFEST_STATUS="$status" run_check; then
+    echo "Accepted registry failure HTTP $status" >&2
+    exit 1
+  fi
+  test ! -s "$GITHUB_OUTPUT"
+done
+for error in TOKEN_ERROR BLOB_ERROR INDEX_ERROR; do
+  export "$error=true"
+  if run_check; then
+    echo "Accepted $error" >&2
+    exit 1
+  fi
+  test ! -s "$GITHUB_OUTPUT"
+  unset "$error"
+done
+printf 'Source fingerprint tests passed\n'

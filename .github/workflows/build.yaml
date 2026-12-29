@@ -5,9 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Rebuild weekly to pick up rebased base images even without a commit.
+  # Check for changed inputs daily at fixed 04:00 CET (UTC+1 year-round).
   schedule:
-    - cron: "0 4 * * 1"
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -17,7 +17,26 @@ concurrency:
 permissions: {}
 
 jobs:
+  check-inputs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.inputs.outputs.changed }}
+      fingerprint: ${{ steps.inputs.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check pinned sources and Alpine package indexes
+        id: inputs
+        run: REGISTRY="ghcr.io/${GITHUB_REPOSITORY,,}" bash scripts/check-inputs.sh
+
   build:
+    name: build (${{ matrix.arch }})
+    needs: check-inputs
+    if: needs.check-inputs.outputs.changed == 'true'
     # Native runner per arch: no QEMU, real raw-image builds at full speed.
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -37,6 +56,7 @@ jobs:
       PUSH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
       MEDIA: "true"
       ARCH: ${{ matrix.arch }}
+      SOURCE_FINGERPRINT: ${{ needs.check-inputs.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,9 +121,42 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Publish completed daily image
+        if: env.PUSH == 'true'
+        # Retag the native manifest, not a new index: its signed digest stays
+        # identical. Publish only after image/media signing and artifact upload.
+        run: |
+          image="$REGISTRY:$(cat output/version)-$ARCH"
+          daily="$REGISTRY:daily-$ARCH"
+          expected="$(cat output/image.ref)"
+          docker tag "$image" "$daily"
+          digest="$(docker push "$daily" | sed -n 's/.*digest: \(sha256:[a-f0-9]*\).*/\1/p')"
+          test "$REGISTRY@$digest" = "$expected"
+
+  build-checks:
+    name: build-checks
+    needs: [check-inputs, build]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require both native builds
+        env:
+          CHECK_RESULT: ${{ needs.check-inputs.result }}
+          CHANGED: ${{ needs.check-inputs.outputs.changed }}
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          test "$CHECK_RESULT" = success
+          if [ "$CHANGED" = true ]; then
+            test "$BUILD_RESULT" = success
+          else
+            test "$CHANGED" = false
+            test "$BUILD_RESULT" = skipped
+          fi
+
   release:
-    needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [check-inputs, build]
+    if: needs.check-inputs.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write # create/delete releases + tags

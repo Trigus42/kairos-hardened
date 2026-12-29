@@ -16,6 +16,7 @@
 #   TAG       image tag  (default: derived from images.env versions + arch).
 #   PUSH      push the OCI image (default false -> load into local daemon).
 #   MEDIA     also build install media into ./output (default false).
+#   SOURCE_FINGERPRINT  CI source/package index fingerprint (optional locally).
 #
 # Outputs (in ./output): zstd-compressed media (*.iso.zst / *.raw.zst) +
 # *.zst.sha256 checksums, output/version (OS + selected K3s, shared across
@@ -61,10 +62,13 @@ rm -f output/image.ref output/provenance.json
 printf '%s\n' "$VERSION" > output/version
 
 echo ">> Building ${IMAGE} (base ${BASE})"
+# Re-run package installation and Factory stages to pick up repository fixes
+# even when all image inputs remain pinned to the same digests.
 # --load keeps the image local for AuroraBoot. Docker's classic image store
 # cannot load embedded attestations. Export full build-record provenance via
 # metadata instead (independent of --provenance), then attest it in CI.
 BUILDX_METADATA_PROVENANCE=max docker buildx build \
+  --no-cache \
   --platform "$PLATFORM" \
   --build-arg "BASE_IMAGE=${BASE}" \
   --build-arg "KAIROS_INIT_IMAGE=${KAIROS_INIT}" \
@@ -74,6 +78,7 @@ BUILDX_METADATA_PROVENANCE=max docker buildx build \
   --build-arg "K3S_VERSION=${K3S_VERSION}" \
   --build-arg "K3S_SHA256=${K3S_SHA256}" \
   --build-arg "IMAGE_VERSION=${VERSION}" \
+  --build-arg "SOURCE_FINGERPRINT=${SOURCE_FINGERPRINT:-}" \
   --tag "$IMAGE" \
   --metadata-file output/build-metadata.json \
   --provenance=false \

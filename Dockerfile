@@ -13,10 +13,16 @@ ARG K3S_VERSION
 ARG K3S_SHA256
 ARG IMAGE_VERSION
 ARG EFI_ARCH
+ARG SOURCE_FINGERPRINT
+
+# The daily discovery alias resolves to this versioned image and native arch.
+LABEL org.opencontainers.image.version="${IMAGE_VERSION}" \
+      org.opencontainers.image.source-fingerprint="${SOURCE_FINGERPRINT}"
 
 # Download the pinned official binary ourselves. The provider then installs
 # its standard server/agent services without re-downloading the executable.
 RUN set -eu; \
+    apk upgrade --no-cache; \
     apk add --no-cache curl ca-certificates linux-firmware-none; \
     case "$TARGETARCH" in amd64) asset=k3s ;; arm64) asset=k3s-arm64 ;; *) exit 1 ;; esac; \
     test -n "$K3S_VERSION"; test -n "$K3S_SHA256"; \

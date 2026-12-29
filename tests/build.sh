@@ -43,6 +43,7 @@ for arch in amd64 arm64; do
   [[ "$(cat "$work/output/version")" = "$expected_factory-k3s-v9.99.0-k3s2" ]]
   grep -F -- "--tag example.invalid/image:$expected_factory-k3s-v9.99.0-k3s2-$arch" "$CALLS" >/dev/null
   grep -F -- '--build-arg K3S_VERSION=v9.99.0+k3s2' "$CALLS" >/dev/null
+  grep -F -- 'buildx build --no-cache ' "$CALLS" >/dev/null
   if [[ "$arch" = amd64 ]]; then
     grep -F -- '--build-arg MODEL=generic' "$CALLS" >/dev/null
     grep -F -- "--build-arg EFI_IMAGE=$EFI_AMD64" "$CALLS" >/dev/null

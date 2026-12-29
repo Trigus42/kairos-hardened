@@ -6,6 +6,17 @@
     'helpers:pinGitHubActionDigests',
   ],
 
+  // Renovate merges only after CI succeeds, including both native builds.
+  // Platform automerge could merge unchecked PRs on an unprotected branch.
+  automergeType: 'pr',
+  platformAutomerge: false,
+  ignoreTests: false,
+  internalChecksAsSuccess: false,
+  rebaseWhen: 'behind-base-branch',
+  prHourlyLimit: 0,
+  prConcurrentLimit: 0,
+  branchConcurrentLimit: 0,
+
   // Pin + update container images in images.env
   //   KEY=repo:tag@sha256:digest
   // Separate keys keep both architecture inputs and Factory/media tooling
@@ -32,18 +43,35 @@
   ],
 
   packageRules: [
-    // Track latest stable Kubernetes releases; include k3sN in ordering.
-    // Known digests identify each architecture's binary in the official
-    // checksum manifests, so Renovate updates both pins in one PR.
+    // Same-tag image/action digest refreshes retain the pinned version.
+    {
+      matchDatasources: ['docker', 'github-tags'],
+      matchUpdateTypes: ['digest', 'pinDigest'],
+      automerge: true,
+    },
+    {
+      matchManagers: ['github-actions'],
+      matchUpdateTypes: ['minor', 'patch', 'pin', 'digest', 'pinDigest'],
+      automerge: true,
+    },
+    // Stay on the selected Kubernetes minor; include k3sN in ordering.
+    // The attachment datasource maps each known digest to its checksum
+    // manifest's binary filename, then fetches that checksum in the new release.
     {
       matchDatasources: ['github-release-attachments'],
       matchDepNames: ['K3S_AMD64', 'K3S_ARM64'],
       groupName: 'k3s binaries',
+      minimumGroupSize: 2,
+      allowedVersions: '/^v1\\.37\\.\\d+\\+k3s\\d+$/',
+      automerge: true,
     },
     {
       matchDatasources: ['docker'],
       matchDepNames: ['BASE_AMD64', 'BASE_ARM64'],
       groupName: 'alpine base',
+      minimumGroupSize: 2,
+      allowedVersions: '/^3\\.25\\.\\d+$/',
+      automerge: true,
     },
     {
       matchDatasources: ['docker'],
@@ -63,6 +91,14 @@
       matchDatasources: ['docker'],
       matchDepNames: ['KAIROS_INIT', 'AURORABOOT'],
       groupName: 'kairos factory and media',
+    },
+    // Factory/media patch releases are tested together. Kairos minor/major
+    // and all EFI version changes still require manual compatibility review.
+    {
+      matchDatasources: ['docker'],
+      matchDepNames: ['KAIROS_INIT', 'AURORABOOT'],
+      matchUpdateTypes: ['patch'],
+      automerge: true,
     },
   ],
 }
