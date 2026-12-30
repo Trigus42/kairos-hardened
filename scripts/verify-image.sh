@@ -42,7 +42,7 @@ test -e /etc/runlevels/boot/gvisor
 # OpenRC shell helpers expect unset environment variables to expand as empty.
 set +u
 # shellcheck source=/dev/null
-. /lib/rc/sh/functions.sh
+. /etc/init.d/functions.sh
 # shellcheck source=/dev/null
 . /etc/init.d/gvisor
 start
