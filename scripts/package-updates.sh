@@ -1,39 +1,80 @@
 #!/usr/bin/env bash
-# Resolve published package metadata with native APK, including foreign arches.
+# Resolve published package metadata without executing foreign-architecture code.
 set -euo pipefail
-[[ $# = 3 ]] || { echo "Usage: $0 IMAGE RESOLVER_IMAGE amd64|arm64" >&2; exit 1; }
-case "$3" in
-  amd64) apk_arch=x86_64 ;;
-  arm64) apk_arch=aarch64 ;;
-  *) echo "Unsupported image architecture: $3" >&2; exit 1 ;;
-esac
-work="$(mktemp -d)"
-published=''
-resolver=''
+
+readonly PACKAGE_QUERY_TIMEOUT_SECONDS=30
+readonly PACKAGE_METADATA_ROOT=/target
+readonly PACKAGE_ARCHIVE_NAME=packages.tar
+
+work=''
+published_container=''
+resolver_container=''
+
 cleanup() {
-  for container in "$published" "$resolver"; do
-    [[ -z "$container" ]] || docker rm -f "$container" >/dev/null 2>&1 || true
-  done
-  rm -rf "$work"
+    local container
+    for container in "$published_container" "$resolver_container"; do
+        if [[ -n "$container" ]]; then
+            docker rm -f "$container" >/dev/null 2>&1 || true
+        fi
+    done
+    if [[ -n "$work" ]]; then
+        rm -rf "$work"
+    fi
 }
 trap cleanup EXIT
-mkdir -p "$work/root/etc" "$work/root/lib/apk"
-# Never start the published image: its architecture need not match this runner.
-published="$(docker create --platform "linux/$3" --entrypoint sh "$1")"
-docker cp "$published:/etc/apk" "$work/root/etc/" >&2
-docker cp "$published:/lib/apk/db" "$work/root/lib/apk/" >&2
-# Only the resolver image executes; APK operates on an isolated metadata root.
-resolver="$(docker create --entrypoint sh "$2" -ec '
-  mkdir -p /target/var/cache/apk
-  apk --root /target --arch "$1" --timeout 30 update >&2
-  apk --root /target --arch "$1" --timeout 30 query --recursive --world \
-    --available --from repositories --format json --fields name,version \
-    > /target/selected.json
-  cd /target
-  tar -cf - lib/apk/db/installed selected.json var/cache/apk
-' sh "$apk_arch")"
-docker cp "$work/root" "$resolver:/target" >&2
-docker start -a "$resolver" > "$work/packages.tar"
-status="$(docker inspect --format '{{.State.ExitCode}}' "$resolver")"
-[[ "$status" = 0 ]] || { echo "Native APK resolver failed: exit $status" >&2; exit 1; }
-python3 "$(dirname "$0")/package_updates.py" "$work/packages.tar"
+
+apk_architecture() {
+    case "$1" in
+        amd64) echo x86_64 ;;
+        arm64) echo aarch64 ;;
+        *) echo "Unsupported image architecture: $1" >&2; return 1 ;;
+    esac
+}
+
+copy_published_metadata() {
+    local image="$1" architecture="$2"
+    mkdir -p "$work/root/etc" "$work/root/lib/apk"
+    # Never start this container: only its package metadata is needed.
+    published_container="$(docker create --platform "linux/$architecture" --entrypoint sh "$image")"
+    docker cp "$published_container:/etc/apk" "$work/root/etc/" >&2
+    docker cp "$published_container:/lib/apk/db" "$work/root/lib/apk/" >&2
+}
+
+resolve_repository_packages() {
+    local resolver_image="$1" architecture="$2" exit_status
+    # Native APK can solve another architecture's metadata without installing it.
+    resolver_container="$(docker create --entrypoint sh "$resolver_image" -ec '
+        metadata_root="$1"
+        architecture="$2"
+        query_timeout="$3"
+        mkdir -p "$metadata_root/var/cache/apk"
+        apk --root "$metadata_root" --arch "$architecture" --timeout "$query_timeout" update >&2
+        apk --root "$metadata_root" --arch "$architecture" --timeout "$query_timeout" \
+            query --recursive --world --available --from repositories \
+            --format json --fields name,version > "$metadata_root/selected.json"
+        cd "$metadata_root"
+        tar -cf - lib/apk/db/installed selected.json var/cache/apk
+    ' sh "$PACKAGE_METADATA_ROOT" "$architecture" "$PACKAGE_QUERY_TIMEOUT_SECONDS")"
+    docker cp "$work/root" "$resolver_container:$PACKAGE_METADATA_ROOT" >&2
+    docker start -a "$resolver_container" > "$work/$PACKAGE_ARCHIVE_NAME"
+    exit_status="$(docker inspect --format '{{.State.ExitCode}}' "$resolver_container")"
+    if [[ "$exit_status" != 0 ]]; then
+        echo "Native APK resolver failed: exit $exit_status" >&2
+        return 1
+    fi
+}
+
+main() {
+    if [[ $# != 3 ]]; then
+        echo "Usage: $0 IMAGE RESOLVER_IMAGE amd64|arm64" >&2
+        return 1
+    fi
+    local image="$1" resolver_image="$2" architecture="$3" package_architecture
+    package_architecture="$(apk_architecture "$architecture")"
+    work="$(mktemp -d)"
+    copy_published_metadata "$image" "$architecture"
+    resolve_repository_packages "$resolver_image" "$package_architecture"
+    python3 "$(dirname "$0")/package_updates.py" "$work/$PACKAGE_ARCHIVE_NAME"
+}
+
+main "$@"

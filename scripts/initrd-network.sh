@@ -2,6 +2,11 @@
 # Alpine initramfs DHCP helpers; sourced into the Factory init script.
 # Bring Ethernet interfaces up before inspecting carrier. Never choose WLAN
 # or a disconnected first port solely because it was enumerated first.
+UDEV_SETTLE_TIMEOUT_SECONDS=10
+CARRIER_CHECK_ATTEMPTS=10
+CARRIER_CHECK_INTERVAL_SECONDS=1
+DHCP_RETRY_DELAY_SECONDS=10
+
 ip_choose_if() {
     for link in "$ROOT"/sys/class/net/*; do
         [ -d "$link" ] || continue
@@ -23,11 +28,15 @@ ip_choose_if() {
 }
 
 configure_ip() {
-    udevadm settle --timeout=10
+    udevadm settle --timeout="$UDEV_SETTLE_TIMEOUT_SECONDS"
     device=
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        if device=$(ip_choose_if); then break; fi
-        sleep 1
+    attempt=0
+    while [ "$attempt" -lt "$CARRIER_CHECK_ATTEMPTS" ]; do
+        if device=$(ip_choose_if); then
+            break
+        fi
+        sleep "$CARRIER_CHECK_INTERVAL_SECONDS"
+        attempt=$((attempt + 1))
     done
     if [ -z "$device" ]; then
         echo "ERROR: IP requested but no connected Ethernet device was found"
@@ -39,7 +48,7 @@ configure_ip() {
     fi
     ebegin "Obtaining IP via DHCP ($device)"
     ifconfig "$device" 0.0.0.0
-    udhcpc -i "$device" -f -q -n -S -A 10
+    udhcpc -i "$device" -f -q -n -S -A "$DHCP_RETRY_DELAY_SECONDS"
     result=$?
     eend_no_break "$result"
     return "$result"

@@ -1,51 +1,91 @@
 #!/usr/bin/env bash
-# Source changes build immediately; scheduled package refreshes publish once/day.
+# Rebuild changed sources, or relevant installed packages once per CET day.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source-path=SCRIPTDIR source=../images.env
 source ./images.env
+
+readonly RELEASE_METADATA_NAME=images.json
+readonly BUILD_TIME_ZONE=Etc/GMT-1
+readonly -a ARCHITECTURES=(amd64 arm64)
 : "${REGISTRY:?set REGISTRY=ghcr.io/owner/repository}"
 repository="${REGISTRY#ghcr.io/}"
+[[ "$repository" != "$REGISTRY" ]] || { echo 'Expected GHCR image repository' >&2; exit 1; }
+readonly RELEASE_API="https://api.github.com/repos/$repository/releases/latest"
+readonly RELEASE_DOWNLOAD_PREFIX="https://github.com/$repository/releases/download/"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# Repository indexes are deliberately excluded: only installed packages matter.
-fingerprint="$(sha256sum Dockerfile build.sh images.env release.sh scripts/*.sh scripts/*.py .github/workflows/build.yaml | sha256sum | cut -d ' ' -f 1)"
-build_day="$(TZ=Etc/GMT-1 date +%F)"
-token="$(curl --fail --silent --show-error \
-  "https://ghcr.io/token?service=ghcr.io&scope=repository:${repository}:pull" | jq -er '.token')"
-changed=false
-published_today=true
-declare -A images
-for arch in amd64 arm64; do
-  status="$(curl --silent --show-error \
-    --header "Authorization: Bearer $token" \
-    --header 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
-    --output "$work/manifest" --write-out '%{http_code}' \
-    "https://ghcr.io/v2/${repository}/manifests/daily-${arch}")"
-  case "$status" in
-    404) changed=true; continue ;;
-    200) ;;
-    *) echo "Registry manifest request for daily-${arch} failed: HTTP $status" >&2; exit 1 ;;
-  esac
-  images[$arch]="$REGISTRY@sha256:$(sha256sum "$work/manifest" | cut -d ' ' -f 1)"
-  digest="$(jq -er '.config.digest | select(test("^sha256:[a-f0-9]{64}$"))' "$work/manifest")"
-  curl --fail --location --silent --show-error \
-    --header "Authorization: Bearer $token" \
-    "https://ghcr.io/v2/${repository}/blobs/${digest}" --output "$work/config"
-  previous="$(jq -r '.config.Labels["org.opencontainers.image.source-fingerprint"] // ""' "$work/config")"
-  [[ "$previous" = "$fingerprint" ]] || changed=true
-  previous_day="$(jq -r '.config.Labels["org.opencontainers.image.build-day"] // ""' "$work/config")"
-  [[ "$previous_day" = "$build_day" ]] || published_today=false
-done
-if [[ "$changed" = false && ( "${GITHUB_EVENT_NAME:-}" != schedule || "$published_today" = false ) ]]; then
-  for arch in amd64 arm64; do
-    result="$(bash scripts/package-updates.sh "${images[$arch]}" "$BASE_AMD64" "$arch")"
-    case "$result" in
-      true) changed=true ;;
-      false) ;;
-      *) echo "Invalid package solver result for $arch" >&2; exit 1 ;;
-    esac
-  done
-fi
-printf 'fingerprint=%s\nchanged=%s\nbuild-day=%s\n' "$fingerprint" "$changed" "$build_day" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
+source_fingerprint() {
+    # Repository indexes are excluded: only the resolved installed set matters.
+    sha256sum Dockerfile build.sh images.env release.sh scripts/*.sh scripts/*.py \
+        .github/workflows/build.yaml | sha256sum | cut -d ' ' -f 1
+}
+
+fetch_release_metadata() {
+    local metadata_url
+    curl --fail --location --silent --show-error "$RELEASE_API" --output "$work/release.json"
+    metadata_url="$(jq -er \
+        --arg name "$RELEASE_METADATA_NAME" \
+        --arg prefix "$RELEASE_DOWNLOAD_PREFIX" '
+        select(.draft == false and .prerelease == false)
+        | [.assets[] | select(.name == $name) | .browser_download_url]
+        | select(length == 1) | .[0]
+        | select((ascii_downcase | startswith($prefix)) and endswith("/" + $name))
+    ' "$work/release.json")"
+    curl --fail --location --silent --show-error "$metadata_url" --output "$work/$RELEASE_METADATA_NAME"
+}
+
+validate_release_metadata() {
+    local version_pattern='v[0-9]+\.[0-9]+\.[0-9]+-k3s-v[0-9]+\.[0-9]+\.[0-9]+-k3s[0-9]+'
+    local digest_pattern='sha256:[a-f0-9]{64}'
+    jq -e --arg repository "$REGISTRY" --arg version "$version_pattern" --arg digest "$digest_pattern" '
+        .schema == 1
+        and (.source_fingerprint | test("^[a-f0-9]{64}$"))
+        and (.build_day | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))
+        and (.images | keys == ["amd64", "arm64"])
+        and all(.images | to_entries[];
+            . as $image
+            | (.value | startswith($repository + ":"))
+            and (.value | test("^ghcr\\.io/[a-z0-9._/-]+:" + $version + "-" + $image.key + "@" + $digest + "$"))
+        )
+    ' "$work/$RELEASE_METADATA_NAME" >/dev/null
+}
+
+packages_changed() {
+    local architecture image result
+    local changed=false
+    for architecture in "${ARCHITECTURES[@]}"; do
+        image="$(jq -r --arg architecture "$architecture" '.images[$architecture]' "$work/$RELEASE_METADATA_NAME")"
+        result="$(bash scripts/package-updates.sh "$image" "$BASE_AMD64" "$architecture")"
+        case "$result" in
+            true) changed=true ;;
+            false) ;;
+            *) echo "Invalid package solver result for $architecture" >&2; return 1 ;;
+        esac
+    done
+    printf '%s\n' "$changed"
+}
+
+main() {
+    local fingerprint build_day previous_source previous_day changed=false
+    fingerprint="$(source_fingerprint)"
+    build_day="$(TZ="$BUILD_TIME_ZONE" date +%F)"
+    fetch_release_metadata
+    validate_release_metadata
+    previous_source="$(jq -r '.source_fingerprint' "$work/$RELEASE_METADATA_NAME")"
+    previous_day="$(jq -r '.build_day' "$work/$RELEASE_METADATA_NAME")"
+
+    if [[ "$previous_source" != "$fingerprint" ]]; then
+        changed=true
+    elif [[ "${GITHUB_EVENT_NAME:-}" = schedule && "$previous_day" = "$build_day" ]]; then
+        # A successful complete publication today makes package-only fallbacks no-ops.
+        changed=false
+    else
+        changed="$(packages_changed)"
+    fi
+    printf 'fingerprint=%s\nchanged=%s\nbuild-day=%s\n' \
+        "$fingerprint" "$changed" "$build_day" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
+}
+
+main

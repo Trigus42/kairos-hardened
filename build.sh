@@ -20,9 +20,11 @@
 #   BUILD_DAY  fixed-CET publication date (defaults to today's date).
 #
 # Outputs (in ./output): zstd-compressed media (*.iso.zst / *.raw.zst) +
-# *.zst.sha256 checksums, output/version (OS + selected K3s, shared across
-# arches), and when PUSH=true output/image.ref (pushed repo@digest) and
-# output/provenance.json (BuildKit provenance predicate for cosign attestation).
+# *.zst.sha256 checksums, output/version (OS + selected K3s), build-day and
+# source-fingerprint, plus architecture-suffixed copies for release assembly.
+# When PUSH=true, output/image.ref (pushed repo@digest) remains the signing
+# input; output/image-${ARCH}.ref records the versioned repo:tag@digest for
+# releases, and output/provenance.json holds the BuildKit predicate.
 # Blob-signing of the compressed media is done by CI (needs cosign + OIDC).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -33,6 +35,8 @@ source ./images.env
 REGISTRY="${REGISTRY:-ghcr.io/trigus42/kairos-hardened}"
 PUSH="${PUSH:-false}"
 MEDIA="${MEDIA:-false}"
+SOURCE_FINGERPRINT="${SOURCE_FINGERPRINT:-}"
+BUILD_DAY="${BUILD_DAY:-$(TZ=Etc/GMT-1 date +%F)}"
 
 case "$ARCH" in
   amd64) BASE="$BASE_AMD64"; K3S="$K3S_AMD64"; EFI="$EFI_AMD64"; EFI_ARCH=x86_64; MODEL=generic; PLATFORM="linux/amd64"; MEDIA_SET=() ;;
@@ -59,8 +63,13 @@ TAG="${TAG:-${VERSION}-${ARCH}}"
 IMAGE="${REGISTRY}:${TAG}"
 mkdir -p output
 # A failed or local-only rebuild must not leave an earlier digest to sign.
-rm -f output/image.ref output/provenance.json
+rm -f output/image.ref "output/image-${ARCH}.ref" output/provenance.json
 printf '%s\n' "$VERSION" > output/version
+printf '%s\n' "$SOURCE_FINGERPRINT" > output/source-fingerprint
+printf '%s\n' "$BUILD_DAY" > output/build-day
+printf '%s\n' "$VERSION" > "output/version-${ARCH}"
+printf '%s\n' "$SOURCE_FINGERPRINT" > "output/source-fingerprint-${ARCH}"
+printf '%s\n' "$BUILD_DAY" > "output/build-day-${ARCH}"
 
 echo ">> Building ${IMAGE} (base ${BASE})"
 # Re-run package installation and Factory stages to pick up repository fixes
@@ -79,8 +88,8 @@ BUILDX_METADATA_PROVENANCE=max docker buildx build \
   --build-arg "K3S_VERSION=${K3S_VERSION}" \
   --build-arg "K3S_SHA256=${K3S_SHA256}" \
   --build-arg "IMAGE_VERSION=${VERSION}" \
-  --build-arg "SOURCE_FINGERPRINT=${SOURCE_FINGERPRINT:-}" \
-  --build-arg "BUILD_DAY=${BUILD_DAY:-$(TZ=Etc/GMT-1 date +%F)}" \
+  --build-arg "SOURCE_FINGERPRINT=${SOURCE_FINGERPRINT}" \
+  --build-arg "BUILD_DAY=${BUILD_DAY}" \
   --tag "$IMAGE" \
   --metadata-file output/build-metadata.json \
   --provenance=false \
@@ -99,6 +108,7 @@ if [ "$PUSH" = "true" ]; then
     exit 1
   fi
   printf '%s@%s\n' "$REGISTRY" "$DIGEST" > output/image.ref
+  printf '%s@%s\n' "$IMAGE" "$DIGEST" > "output/image-${ARCH}.ref"
   echo ">> Pushed $(cat output/image.ref)"
 fi
 

@@ -36,11 +36,18 @@ source "$root/images.env"
 selected_k3s="${K3S_AMD64%@*}"
 factory="${KAIROS_INIT#*:}"
 expected_factory="${factory%@*}"
+fingerprint="$(printf '%064d' 2)"
 # A future stable release catches accidental reuse of the distro version.
 sed "s/${selected_k3s}/v9.99.0+k3s2/g" "$root/images.env" > "$work/images.env"
 for arch in amd64 arm64; do
-  ARCH="$arch" BUILD_DAY=2026-12-30 REGISTRY=example.invalid/image PUSH=false MEDIA=false bash "$work/build.sh" > "$work/log" 2>&1
+  ARCH="$arch" BUILD_DAY=2026-12-30 SOURCE_FINGERPRINT="$fingerprint" REGISTRY=example.invalid/image PUSH=false MEDIA=false bash "$work/build.sh" > "$work/log" 2>&1
   [[ "$(cat "$work/output/version")" = "$expected_factory-k3s-v9.99.0-k3s2" ]]
+  [[ "$(cat "$work/output/version-$arch")" = "$expected_factory-k3s-v9.99.0-k3s2" ]]
+  [[ "$(cat "$work/output/source-fingerprint")" = "$fingerprint" ]]
+  [[ "$(cat "$work/output/source-fingerprint-$arch")" = "$fingerprint" ]]
+  [[ "$(cat "$work/output/build-day")" = 2026-12-30 ]]
+  [[ "$(cat "$work/output/build-day-$arch")" = 2026-12-30 ]]
+  test ! -e "$work/output/image-$arch.ref"
   grep -F -- "--tag example.invalid/image:$expected_factory-k3s-v9.99.0-k3s2-$arch" "$CALLS" >/dev/null
   grep -F -- '--build-arg K3S_VERSION=v9.99.0+k3s2' "$CALLS" >/dev/null
   grep -F -- 'buildx build --no-cache ' "$CALLS" >/dev/null
@@ -59,6 +66,7 @@ done
 for arch in amd64 arm64; do
   ARCH="$arch" REGISTRY=example.invalid/image PUSH=true MEDIA=false bash "$work/build.sh" > "$work/log" 2>&1
   [[ "$(cat "$work/output/image.ref")" = "example.invalid/image@sha256:$(printf '%064d' 1)" ]]
+  [[ "$(cat "$work/output/image-$arch.ref")" = "example.invalid/image:$expected_factory-k3s-v9.99.0-k3s2-$arch@sha256:$(printf '%064d' 1)" ]]
   jq -e '.buildType == "https://mobyproject.org/buildkit@v1"' "$work/output/provenance.json" >/dev/null
 done
 
@@ -72,8 +80,10 @@ if grep -q '^push ' "$CALLS"; then
   exit 1
 fi
 test ! -e "$work/output/image.ref"
+test ! -e "$work/output/image-amd64.ref"
 # Restore an earlier ref to test stale publication-input removal below.
 printf 'example.invalid/image@sha256:%064d\n' 1 > "$work/output/image.ref"
+printf 'example.invalid/image:old-amd64@sha256:%064d\n' 1 > "$work/output/image-amd64.ref"
 
 # The previous successful push's ref must also be removed on failure.
 if ARCH=amd64 REGISTRY=example.invalid/image PUSH=true MEDIA=false OMIT_DIGEST=true bash "$work/build.sh" > "$work/log" 2>&1; then
@@ -81,6 +91,7 @@ if ARCH=amd64 REGISTRY=example.invalid/image PUSH=true MEDIA=false OMIT_DIGEST=t
   exit 1
 fi
 test ! -e "$work/output/image.ref"
+test ! -e "$work/output/image-amd64.ref"
 grep -F 'docker push did not return a single SHA256 digest' "$work/log" >/dev/null
 
 # An architecture-specific upgrade must not produce inconsistent releases.

@@ -39,34 +39,28 @@ Local checks are managed with `mise`: `mise run lint` (shellcheck), `mise run te
 
 `.github/workflows/build.yaml` runs each arch on its **native** runner (`ubuntu-latest` / `ubuntu-24.04-arm`) — no QEMU — builds and pushes the OCI image to `ghcr.io/<owner>/kairos-hardened`, keyless-signs the image and its build provenance with cosign, then keyless-signs the media and publishes it as GitHub Releases (`release.sh`). PRs build changed inputs without pushing or releasing. Pushes to `main` check immediately; scheduled checks run at **02:57, 03:07, 03:17 and 03:27 UTC = fixed 03:57, 04:07, 04:17 and 04:27 CET (UTC+1 all year)**, not daylight-saving local time. The earlier check and fallbacks avoid the busy top of the hour, but GitHub may delay or drop scheduled events; this is not an exact-time scheduler. Only superseded PR builds are cancelled; scheduled and main-branch publication runs finish before queued runs check their fingerprints.
 
-The source fingerprint covers pinned inputs, the Dockerfile, build/publication scripts and workflow—not whole Alpine repository indexes. A missing daily alias or changed source fingerprint rebuilds both architectures. Otherwise, a native Alpine container runs APK's dependency solver against copies of each published image's package database, world constraints, keys and repositories. It compares the resulting package names, versions and signed-index checksums to the installed set. Unrelated package updates and index metadata changes do not trigger builds; dependency additions, removals and relevant checksum changes do. No foreign-architecture executables or package installation are needed for the check. Registry, index or solver failures fail closed.
+The source fingerprint covers pinned inputs, the Dockerfile, build/publication scripts and workflow—not whole Alpine repository indexes. CI reads `images.json` from the latest successful GitHub release; changed source fingerprints rebuild both architectures. Missing release metadata fails closed, never causes a rebuild. Otherwise, a native Alpine container runs APK's dependency solver against copies of each published image's package database, world constraints, keys and repositories. It compares the resulting package names, versions and signed-index checksums to the installed set. Unrelated package updates and index metadata changes do not trigger builds; dependency additions, removals and relevant checksum changes do. No foreign-architecture executables or package installation are needed for the check. Registry, index or solver failures fail closed.
 
-Scheduled package-only checks publish at most once per fixed CET day: after **both** daily images carry that day's `org.opencontainers.image.build-day`, fallbacks skip package resolution and publication. If either architecture is missing or sources change, they retry/build normally. Push, PR and explicit dispatch checks are not subject to this daily package cap. The aggregate `build-checks` check passes a skipped build only when source discovery succeeds.
+Scheduled package-only checks publish at most once per fixed CET day: after the complete release records that day's publication, fallbacks skip package resolution and publication. Changed sources still build normally; incomplete release metadata fails rather than triggering a build. Push, PR and explicit dispatch checks are not subject to this daily package cap. The aggregate `build-checks` check passes a skipped build only when source discovery succeeds.
 
 When inputs change, the build disables Docker layer reuse and runs `apk upgrade --no-cache` before installing packages, so unchanged pinned base digests still receive available fixes from the selected Alpine repositories. Updating a base-image digest remains Renovate's job; rebuilding does not unpin or silently pull a newer base version.
 
-After a native build, image/provenance/media signing, and media artifact upload succeed on `main`, CI publishes **`daily-amd64`** or **`daily-arm64`** as a discovery alias. Each alias preserves that architecture's signed native manifest digest; it does not create a multi-architecture index and does not wait for the separate rolling GitHub Release. Use the image's `org.opencontainers.image.version` label and architecture to resolve `<version>-<arch>@sha256:<digest>` for deployment, then verify that exact digest. Aliases roll independently and are never published by PR builds; pin the resolved digest, not the alias. Consumers should upgrade and reboot only when that image digest differs from the already applied digest.
+Only after both native builds, image/provenance/media signing and artifact uploads succeed does CI publish one release with `images.json`. It records both versioned native image references by digest, the source fingerprint and fixed-CET build day. Consumers read the latest successful release, verify their exact OCI manifest/config and signature, and upgrade only when that digest differs from the installed image. No discovery image aliases are created or required. Unchanged sources and relevant packages produce no build, image push, tag or release.
 
 Media goes to **Releases, not Actions artifacts**: releases have no size/bandwidth limit and don't count against the artifact/packages storage quota, whereas ~1.2 GB artifacts per arch would blow the Free/Pro quota on every daily build.
 
 ## Releases
 
-Each changed-input build publishes three **rolling GitHub Release** tags (all move; none is immutable); unchanged checks publish nothing:
+Each changed-input build publishes one unique `build-<run-id>-<attempt>` GitHub release and marks it Latest. Unchanged checks publish nothing. The GitHub Latest-release API selects a completed publication; no rolling `latest` or version release tags are created.
 
-| Tag | Points to |
-|-----|-----------|
-| `latest` | newest build overall |
-| `<version>` (e.g. `v4.9.3-k3s-v1.37.4-k3s1`) | newest build of that Kairos/K3s version |
-| `<version>-<short-sha>` | newest build for that commit |
-
-Each release carries the **zstd-compressed** media — `.iso.zst` (amd64) / `.raw.zst` (arm64) — with a `.zst.sha256` checksum and a cosign `.zst.sigstore.json` bundle per file. Raw images are mostly empty partition space and shrink hugely; compression is for download speed (releases have no storage/bandwidth cost). The **OCI image digest** (in the release notes) is the immutable anchor — pin it for reproducibility; the tags roll. The last 8 `<version>-<sha>` releases are kept, older ones pruned.
+Each release carries the **zstd-compressed** media — `.iso.zst` (amd64) / `.raw.zst` (arm64) — with a `.zst.sha256` checksum and a cosign `.zst.sigstore.json` bundle per file. Raw images are mostly empty partition space and shrink hugely; compression is for download speed (releases have no storage/bandwidth cost). The **OCI image digests** in `images.json` and the release notes are the immutable anchors. The last 8 build releases are retained; older build releases are pruned.
 
 The cosign signature is over the compressed artifact you download, so it proves both integrity and authenticity; the `.sha256` is just an unsigned convenience for a quick `sha256sum -c`.
 
 Fetch, verify, and decompress the newest media:
 
 ```sh
-gh release download latest --repo <owner>/kairos-hardened
+gh release download --repo <owner>/kairos-hardened
 sha256sum -c kairos-*.zst.sha256
 cosign verify-blob \
   --bundle kairos-*.iso.zst.sigstore.json \

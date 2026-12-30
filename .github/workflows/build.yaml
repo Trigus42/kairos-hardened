@@ -120,22 +120,12 @@ jobs:
             output/*.zst
             output/*.zst.sha256
             output/*.sigstore.json
-            output/version
-            output/image.ref
+            output/version*
+            output/image-*.ref
+            output/source-fingerprint*
+            output/build-day*
           if-no-files-found: error
           retention-days: 1
-
-      - name: Publish completed daily image
-        if: env.PUSH == 'true'
-        # Retag the native manifest, not a new index: its signed digest stays
-        # identical. Publish only after image/media signing and artifact upload.
-        run: |
-          image="$REGISTRY:$(cat output/version)-$ARCH"
-          daily="$REGISTRY:daily-$ARCH"
-          expected="$(cat output/image.ref)"
-          docker tag "$image" "$daily"
-          digest="$(docker push "$daily" | sed -n 's/.*digest: \(sha256:[a-f0-9]*\).*/\1/p')"
-          test "$REGISTRY@$digest" = "$expected"
 
   build-checks:
     name: build-checks
@@ -176,7 +166,7 @@ jobs:
           pattern: media-*
           merge-multiple: true
 
-      - name: Publish rolling releases
+      - name: Publish complete successful release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ github.sha }}
