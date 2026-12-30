@@ -60,7 +60,8 @@
       matchUpdateTypes: ['minor', 'patch', 'digest', 'pin', 'lockFileMaintenance'],
       automerge: true,
     },
-    // Stay on the selected Kubernetes minor; include k3sN in ordering.
+    // Propose stable K3s releases across Kubernetes release lines; include k3sN
+    // in ordering. Only patches and build/checksum refreshes may auto-merge.
     // The attachment datasource maps each known digest to its checksum
     // manifest's binary filename, then fetches that checksum in the new release.
     {
@@ -68,7 +69,12 @@
       matchDepNames: ['K3S_AMD64', 'K3S_ARM64'],
       groupName: 'k3s binaries',
       minimumGroupSize: 2,
-      allowedVersions: '/^v1\\.37\\.\\d+\\+k3s\\d+$/',
+      automerge: false,
+    },
+    {
+      matchDatasources: ['github-release-attachments'],
+      matchDepNames: ['K3S_AMD64', 'K3S_ARM64'],
+      matchUpdateTypes: ['patch', 'digest', 'pin', 'pinDigest'],
       automerge: true,
     },
     {

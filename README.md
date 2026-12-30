@@ -19,6 +19,8 @@ Renovate auto-merges compatible updates only after CI passes: both native image/
 
 Current target: Kairos **v4.9.3**, Alpine **3.25.1**, and K3s **v1.37.4+k3s1**. Server and agent images share one Kubernetes minor. Official K3s binaries are checksum-verified before and after Factory initialization; check these versions against your deployment's compatibility requirements.
 
+Renovate proposes stable K3s releases across Kubernetes major and minor versions, but those PRs require manual merging and deployment compatibility review. Only K3s patch/build and checksum updates are eligible for automerge; the deployment's reviewed Kubernetes release line must be updated separately before applying a major or minor upgrade.
+
 ## Build
 
 CI-agnostic: all logic is in `build.sh`; the GitHub Actions workflow only sets env and calls it. Porting to another CI = replicate three steps (checkout, registry login, `./build.sh`) on a native runner per arch.
