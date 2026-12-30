@@ -54,6 +54,12 @@
       matchUpdateTypes: ['minor', 'patch', 'pin', 'digest', 'pinDigest'],
       automerge: true,
     },
+    // Build-tool lockfile updates use mise, not the github-actions manager.
+    {
+      matchManagers: ['mise'],
+      matchUpdateTypes: ['minor', 'patch', 'digest', 'pin', 'lockFileMaintenance'],
+      automerge: true,
+    },
     // Stay on the selected Kubernetes minor; include k3sN in ordering.
     // The attachment datasource maps each known digest to its checksum
     // manifest's binary filename, then fetches that checksum in the new release.
