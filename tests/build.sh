@@ -39,11 +39,12 @@ expected_factory="${factory%@*}"
 # A future stable release catches accidental reuse of the distro version.
 sed "s/${selected_k3s}/v9.99.0+k3s2/g" "$root/images.env" > "$work/images.env"
 for arch in amd64 arm64; do
-  ARCH="$arch" REGISTRY=example.invalid/image PUSH=false MEDIA=false bash "$work/build.sh" > "$work/log" 2>&1
+  ARCH="$arch" BUILD_DAY=2026-12-30 REGISTRY=example.invalid/image PUSH=false MEDIA=false bash "$work/build.sh" > "$work/log" 2>&1
   [[ "$(cat "$work/output/version")" = "$expected_factory-k3s-v9.99.0-k3s2" ]]
   grep -F -- "--tag example.invalid/image:$expected_factory-k3s-v9.99.0-k3s2-$arch" "$CALLS" >/dev/null
   grep -F -- '--build-arg K3S_VERSION=v9.99.0+k3s2' "$CALLS" >/dev/null
   grep -F -- 'buildx build --no-cache ' "$CALLS" >/dev/null
+  grep -F -- '--build-arg BUILD_DAY=2026-12-30' "$CALLS" >/dev/null
   if [[ "$arch" = amd64 ]]; then
     grep -F -- '--build-arg MODEL=generic' "$CALLS" >/dev/null
     grep -F -- "--build-arg EFI_IMAGE=$EFI_AMD64" "$CALLS" >/dev/null

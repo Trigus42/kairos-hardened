@@ -16,7 +16,8 @@
 #   TAG       image tag  (default: derived from images.env versions + arch).
 #   PUSH      push the OCI image (default false -> load into local daemon).
 #   MEDIA     also build install media into ./output (default false).
-#   SOURCE_FINGERPRINT  CI source/package index fingerprint (optional locally).
+#   SOURCE_FINGERPRINT  CI build-source fingerprint (optional locally).
+#   BUILD_DAY  fixed-CET publication date (defaults to today's date).
 #
 # Outputs (in ./output): zstd-compressed media (*.iso.zst / *.raw.zst) +
 # *.zst.sha256 checksums, output/version (OS + selected K3s, shared across
@@ -79,6 +80,7 @@ BUILDX_METADATA_PROVENANCE=max docker buildx build \
   --build-arg "K3S_SHA256=${K3S_SHA256}" \
   --build-arg "IMAGE_VERSION=${VERSION}" \
   --build-arg "SOURCE_FINGERPRINT=${SOURCE_FINGERPRINT:-}" \
+  --build-arg "BUILD_DAY=${BUILD_DAY:-$(TZ=Etc/GMT-1 date +%F)}" \
   --tag "$IMAGE" \
   --metadata-file output/build-metadata.json \
   --provenance=false \

@@ -14,10 +14,12 @@ ARG K3S_SHA256
 ARG IMAGE_VERSION
 ARG EFI_ARCH
 ARG SOURCE_FINGERPRINT
+ARG BUILD_DAY
 
-# The daily discovery alias resolves to this versioned image and native arch.
+# Metadata separates source changes from daily package-maintenance publications.
 LABEL org.opencontainers.image.version="${IMAGE_VERSION}" \
-      org.opencontainers.image.source-fingerprint="${SOURCE_FINGERPRINT}"
+      org.opencontainers.image.source-fingerprint="${SOURCE_FINGERPRINT}" \
+      org.opencontainers.image.build-day="${BUILD_DAY}"
 
 # Download the pinned official binary ourselves. The provider then installs
 # its standard server/agent services without re-downloading the executable.

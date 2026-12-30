@@ -26,12 +26,13 @@ jobs:
     outputs:
       changed: ${{ steps.inputs.outputs.changed }}
       fingerprint: ${{ steps.inputs.outputs.fingerprint }}
+      build-day: ${{ steps.inputs.outputs.build-day }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Check pinned sources and Alpine package indexes
+      - name: Check sources and installed package upgrades
         id: inputs
         run: REGISTRY="ghcr.io/${GITHUB_REPOSITORY,,}" bash scripts/check-inputs.sh
 
@@ -59,6 +60,7 @@ jobs:
       MEDIA: "true"
       ARCH: ${{ matrix.arch }}
       SOURCE_FINGERPRINT: ${{ needs.check-inputs.outputs.fingerprint }}
+      BUILD_DAY: ${{ needs.check-inputs.outputs.build-day }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
