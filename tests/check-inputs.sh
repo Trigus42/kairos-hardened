@@ -18,9 +18,15 @@ if [[ "${PACKAGE_ARCH:-}" = "$3" ]]; then echo true; else echo false; fi
 PACKAGES
 cat > "$work/curl.sh" <<'CURL'
 curl() {
-local out= url= body
+local out= url= body authenticated=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --config)
+      [[ "$2" = - ]] || return 1
+      IFS= read -r credential
+      [[ "$credential" = 'header = "Authorization: Bearer fixture-token"' ]] || return 1
+      authenticated=true
+      shift 2 ;;
     --output) out="$2"; shift 2 ;;
     --*) shift ;;
     *) url="$1"; shift ;;
@@ -28,11 +34,13 @@ while [ "$#" -gt 0 ]; do
 done
 case "$url" in
   */releases/latest)
+    [[ "${REQUIRE_AUTH:-false}" != true || "$authenticated" = true ]] || return 22
     [[ "${RELEASE_ERROR:-false}" != true ]] || exit 22
     body='{"draft":false,"prerelease":false,"assets":[{"name":"images.json","browser_download_url":"https://github.com/Example/image/releases/download/build-1/images.json"}]}'
     [[ "${MISSING_ASSET:-false}" != true ]] || body='{"draft":false,"prerelease":false,"assets":[]}'
     ;;
   https://github.com/Example/image/releases/download/build-1/images.json)
+    [[ "$authenticated" = false ]] || return 1
     [[ "${METADATA_ERROR:-false}" != true ]] || exit 22
     body="$(jq -n --arg fingerprint "$PREVIOUS" --arg day "${PREVIOUS_DAY:-2026-01-01}" '{schema:1,source_fingerprint:$fingerprint,build_day:$day,images:{amd64:("ghcr.io/example/image:v4.9.3-k3s-v1.37.4-k3s1-amd64@sha256:"+("a"*64)),arm64:("ghcr.io/example/image:v4.9.3-k3s-v1.37.4-k3s1-arm64@sha256:"+("b"*64))}}')"
     [[ "${MISSING_ARCH:-false}" != true ]] || body="$(jq 'del(.images.arm64)' <<< "$body")"
@@ -55,6 +63,12 @@ run_check() {
 run_check
 grep -qx 'changed=true' "$GITHUB_OUTPUT"
 test ! -s "$PACKAGE_CALLS"
+GH_TOKEN=fixture-token REQUIRE_AUTH=true run_check
+grep -qx 'changed=true' "$GITHUB_OUTPUT"
+if grep -Fq fixture-token "$work/log"; then
+  echo 'Source discovery exposed its credential' >&2
+  exit 1
+fi
 PREVIOUS="$(sed -n 's/^fingerprint=//p' "$GITHUB_OUTPUT")"
 run_check
 grep -qx 'changed=false' "$GITHUB_OUTPUT"
