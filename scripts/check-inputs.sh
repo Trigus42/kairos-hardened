@@ -25,7 +25,13 @@ source_fingerprint() {
 
 fetch_release_metadata() {
     local metadata_url
-    curl --fail --location --silent --show-error "$RELEASE_API" --output "$work/release.json"
+    if [[ -n "${GH_TOKEN:-}" ]]; then
+        # Keep the credential off argv and restrict it to the fixed GitHub API.
+        printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" |
+            curl --config - --fail --silent --show-error "$RELEASE_API" --output "$work/release.json"
+    else
+        curl --fail --silent --show-error "$RELEASE_API" --output "$work/release.json"
+    fi
     metadata_url="$(jq -er \
         --arg name "$RELEASE_METADATA_NAME" \
         --arg prefix "$RELEASE_DOWNLOAD_PREFIX" '

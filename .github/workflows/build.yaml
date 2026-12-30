@@ -34,6 +34,8 @@ jobs:
 
       - name: Check sources and installed package upgrades
         id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: REGISTRY="ghcr.io/${GITHUB_REPOSITORY,,}" bash scripts/check-inputs.sh
 
   build:
