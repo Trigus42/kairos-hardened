@@ -4,8 +4,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/repo/scripts" "$work/repo/.github/workflows"
-cp "$root/scripts/"*.sh "$root/scripts/"*.py "$work/repo/scripts/"
+mkdir -p "$work/repo/scripts/gvisor-config" "$work/repo/.github/workflows"
+cp "$root/scripts/"*.sh "$root/scripts/"*.py "$root/scripts/"*.openrc "$work/repo/scripts/"
+cp "$root/scripts/gvisor-config/"* "$work/repo/scripts/gvisor-config/"
 cp "$root/Dockerfile" "$root/build.sh" "$root/images.env" "$root/release.sh" "$work/repo/"
 cp "$root/.github/workflows/build.yaml" "$work/repo/.github/workflows/"
 cat > "$work/repo/scripts/package-updates.sh" <<'PACKAGES'
@@ -73,6 +74,13 @@ printf '\n# changed build input\n' >> "$work/repo/Dockerfile"
 run_check
 grep -qx 'changed=true' "$GITHUB_OUTPUT"
 cp "$root/Dockerfile" "$work/repo/Dockerfile"
+# Every baked runtime/config input participates in change detection.
+for input in scripts/install-gvisor.sh scripts/gvisor.openrc scripts/gvisor-config/config-v3.toml.tmpl scripts/gvisor-config/runsc.toml; do
+  printf '\n# changed gVisor input\n' >> "$work/repo/$input"
+  run_check
+  grep -qx 'changed=true' "$GITHUB_OUTPUT"
+  cp "$root/$input" "$work/repo/$input"
+done
 PREVIOUS_DAY=2026-01-01 PACKAGE_ARCH=arm64 run_check
 grep -qx 'changed=true' "$GITHUB_OUTPUT"
 # Missing discovery state fails closed; it never triggers a rebuild.

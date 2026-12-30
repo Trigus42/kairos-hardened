@@ -1,0 +1,4 @@
+# Managed by kairos-hardened gvisor; do not edit.
+binary_name = "/usr/libexec/gvisor/runsc"
+[runsc_config]
+  platform = "systrap"

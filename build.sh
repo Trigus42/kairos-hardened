@@ -39,8 +39,8 @@ SOURCE_FINGERPRINT="${SOURCE_FINGERPRINT:-}"
 BUILD_DAY="${BUILD_DAY:-$(TZ=Etc/GMT-1 date +%F)}"
 
 case "$ARCH" in
-  amd64) BASE="$BASE_AMD64"; K3S="$K3S_AMD64"; EFI="$EFI_AMD64"; EFI_ARCH=x86_64; MODEL=generic; PLATFORM="linux/amd64"; MEDIA_SET=() ;;
-  arm64) BASE="$BASE_ARM64"; K3S="$K3S_ARM64"; EFI="$EFI_ARM64"; EFI_ARCH=arm64; MODEL=rpi4; PLATFORM="linux/arm64"; MEDIA_SET=(--set "disk.raw=true" --set "arch=arm64") ;;
+  amd64) BASE="$BASE_AMD64"; K3S="$K3S_AMD64"; GVISOR="$GVISOR_AMD64"; EFI="$EFI_AMD64"; EFI_ARCH=x86_64; MODEL=generic; PLATFORM="linux/amd64"; MEDIA_SET=() ;;
+  arm64) BASE="$BASE_ARM64"; K3S="$K3S_ARM64"; GVISOR="$GVISOR_ARM64"; EFI="$EFI_ARM64"; EFI_ARCH=arm64; MODEL=rpi4; PLATFORM="linux/arm64"; MEDIA_SET=(--set "disk.raw=true" --set "arch=arm64") ;;
   *) echo "ARCH must be amd64 or arm64, got '$ARCH'" >&2; exit 2 ;;
 esac
 
@@ -54,6 +54,20 @@ if [[ ! "$K3S_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$ || ! "$K3S_SHA256
   echo "Expected pinned stable K3s release and SHA256" >&2
   exit 2
 fi
+
+if [[ "${GVISOR_AMD64%@sha256:*}" != "${GVISOR_ARM64%@sha256:*}" ]]; then
+  echo "gVisor versions must match across architectures" >&2
+  exit 2
+fi
+for pin in "$GVISOR_AMD64" "$GVISOR_ARM64"; do
+  if [[ ! "$pin" =~ ^release-[0-9]{8}\.[0-9]+@sha256:[a-f0-9]{64}$ ]]; then
+    echo "Expected pinned stable gVisor release and SHA256" >&2
+    exit 2
+  fi
+done
+GVISOR_VERSION="${GVISOR%@sha256:*}"
+GVISOR_VERSION="${GVISOR_VERSION#release-}"
+GVISOR_SHA256="${GVISOR##*@sha256:}"
 
 # Release identity follows the Factory and selected K3s, not the base distro.
 KAIROS_VERSION="${KAIROS_INIT##*:v}"
@@ -87,6 +101,8 @@ BUILDX_METADATA_PROVENANCE=max docker buildx build \
   --build-arg "MODEL=${MODEL}" \
   --build-arg "K3S_VERSION=${K3S_VERSION}" \
   --build-arg "K3S_SHA256=${K3S_SHA256}" \
+  --build-arg "GVISOR_VERSION=${GVISOR_VERSION}" \
+  --build-arg "GVISOR_SHA256=${GVISOR_SHA256}" \
   --build-arg "IMAGE_VERSION=${VERSION}" \
   --build-arg "SOURCE_FINGERPRINT=${SOURCE_FINGERPRINT}" \
   --build-arg "BUILD_DAY=${BUILD_DAY}" \

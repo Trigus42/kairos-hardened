@@ -1,0 +1,55 @@
+#!/sbin/openrc-run
+# Image-owned runtime setup. No downloads, runtime restart or daemon process.
+# shellcheck shell=sh
+
+description="Prepare image-baked gVisor for K3s"
+config_source=/usr/share/gvisor
+config_dir=/var/lib/rancher/k3s/agent/etc/containerd
+managed_marker='# Managed by kairos-hardened gvisor; do not edit.'
+
+depend() {
+    need localmount
+    before k3s k3s-agent
+}
+
+start() {
+    if [ -f /run/cos/live_mode ] || [ -f /run/cos/recovery_mode ]; then
+        return 0
+    fi
+    ebegin "$description"
+    # A new v3 template would silently shadow an administrator's v2 template.
+    if [ -e "$config_dir/config.toml.tmpl" ] || [ -L "$config_dir/config.toml.tmpl" ]; then
+        eend 1 "Refusing existing containerd template: $config_dir/config.toml.tmpl"
+        return 1
+    fi
+    # Validate all destinations before changing either file. Never take over
+    # another administrator's template or follow a persistent-path symlink.
+    for name in config-v3.toml.tmpl runsc.toml; do
+        if [ -L "$config_dir/$name" ] || { [ -e "$config_dir/$name" ] &&
+            ! grep -Fxq "$managed_marker" "$config_dir/$name"; }; then
+            eend 1 "Refusing unrelated gVisor configuration: $config_dir/$name"
+            return 1
+        fi
+    done
+    if ! mkdir -p "$config_dir"; then
+        eend 1 "Cannot create $config_dir"
+        return 1
+    fi
+    for name in config-v3.toml.tmpl runsc.toml; do
+        if cmp -s "$config_source/$name" "$config_dir/$name"; then
+            continue
+        fi
+        # Replace atomically on the persistent filesystem, only when changed.
+        if ! temporary=$(mktemp "$config_dir/.gvisor.XXXXXX"); then
+            eend 1 "Cannot stage $name"
+            return 1
+        fi
+        if ! cp "$config_source/$name" "$temporary" ||
+            ! chmod 0644 "$temporary" || ! mv -f "$temporary" "$config_dir/$name"; then
+            rm -f "$temporary"
+            eend 1 "Cannot install $name"
+            return 1
+        fi
+    done
+    eend 0
+}

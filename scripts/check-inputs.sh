@@ -19,7 +19,8 @@ trap 'rm -rf "$work"' EXIT
 source_fingerprint() {
     # Repository indexes are excluded: only the resolved installed set matters.
     sha256sum Dockerfile build.sh images.env release.sh scripts/*.sh scripts/*.py \
-        .github/workflows/build.yaml | sha256sum | cut -d ' ' -f 1
+        scripts/*.openrc scripts/gvisor-config/* .github/workflows/build.yaml \
+        | sha256sum | cut -d ' ' -f 1
 }
 
 fetch_release_metadata() {

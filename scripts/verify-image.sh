@@ -5,6 +5,7 @@ expected_version=${1:?expected K3s version}
 arch=${2:?target architecture}
 image_version=${3:?image version}
 expected_sha256=${4:?K3s checksum}
+gvisor_version=${5:?expected gVisor version}
 
 for command in k3s apparmor_parser iscsiadm iscsid mount.nfs wpa_supplicant iw connmanctl arping timeout ip stat findmnt blkid mountpoint zramctl zram-init mkswap swapon; do
     command -v "$command" >/dev/null
@@ -26,6 +27,28 @@ test -x /etc/init.d/zram-init
 grep -Fx 'num_devices=0' /etc/conf.d/zram-init
 test ! -e /etc/runlevels/boot/zram-init
 test ! -e /etc/runlevels/default/zram-init
+
+# The full gVisor distribution stays together so unprivileged Sentries can
+# re-execute sidecars without PATH lookup, runtime downloads or host mounts.
+/usr/libexec/gvisor/runsc --version | grep -Fx "runsc version release-$gvisor_version"
+test -x /usr/libexec/gvisor/containerd-shim-runsc-v1
+test -x /usr/libexec/gvisor/gvisor-bin/gvisor_sentry
+test -z "$(find /usr/libexec/gvisor -type f ! -perm -005 -print)"
+test -z "$(find /usr/libexec/gvisor -type d ! -perm -005 -print)"
+test -x /etc/init.d/gvisor
+test -e /etc/runlevels/boot/gvisor
+# Invoke the oneshot in the native image to verify its persistent outputs.
+# Load OpenRC's real reporting helpers without requiring a booted runlevel;
+# OpenRC shell helpers expect unset environment variables to expand as empty.
+set +u
+# shellcheck source=/dev/null
+. /lib/rc/sh/functions.sh
+# shellcheck source=/dev/null
+. /etc/init.d/gvisor
+start
+set -u
+cmp /usr/share/gvisor/config-v3.toml.tmpl /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl
+cmp /usr/share/gvisor/runsc.toml /var/lib/rancher/k3s/agent/etc/containerd/runsc.toml
 
 # These are the agent's recognized EFI lookup paths, with genuine shim and
 # GRUB from one pinned donor. Required modules must match that GRUB build.

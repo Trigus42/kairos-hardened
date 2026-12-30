@@ -26,7 +26,7 @@
       customType: 'regex',
       managerFilePatterns: ['/(^|/)images\\.env$/'],
       matchStrings: [
-        '(?<depName>[A-Z0-9_]+)=(?<packageName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)',
+        '(?<depName>(?:BASE_(?:AMD64|ARM64)|EFI_(?:AMD64|ARM64)|KAIROS_INIT|AURORABOOT))=(?<packageName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)',
       ],
       datasourceTemplate: 'docker',
     },
@@ -39,6 +39,16 @@
       packageNameTemplate: 'k3s-io/k3s',
       datasourceTemplate: 'github-release-attachments',
       versioningTemplate: 'regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\+k3s(?<build>\\d+)$',
+    },
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/(^|/)images\\.env$/'],
+      matchStrings: [
+        '(?<depName>GVISOR_(?:AMD64|ARM64))=(?<currentValue>release-[0-9]{8}\\.[0-9]+)@sha256:(?<currentDigest>[a-f0-9]{64})',
+      ],
+      packageNameTemplate: 'gvisor/gvisor',
+      datasourceTemplate: 'github-release-attachments',
+      versioningTemplate: 'regex:^release-(?<major>\\d{8})\\.(?<patch>\\d+)$',
     },
   ],
 
@@ -75,6 +85,14 @@
       matchDatasources: ['github-release-attachments'],
       matchDepNames: ['K3S_AMD64', 'K3S_ARM64'],
       matchUpdateTypes: ['patch', 'digest', 'pin', 'pinDigest'],
+      automerge: true,
+    },
+    {
+      matchDatasources: ['github-release-attachments'],
+      matchPackageNames: ['gvisor/gvisor'],
+      groupName: 'gvisor runtime archives',
+      minimumGroupSize: 2,
+      allowedVersions: '/^release-[0-9]{8}\\.[0-9]+$/',
       automerge: true,
     },
     {

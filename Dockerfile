@@ -11,6 +11,8 @@ ARG TARGETARCH
 ARG MODEL
 ARG K3S_VERSION
 ARG K3S_SHA256
+ARG GVISOR_VERSION
+ARG GVISOR_SHA256
 ARG IMAGE_VERSION
 ARG EFI_ARCH
 ARG SOURCE_FINGERPRINT
@@ -34,6 +36,11 @@ RUN set -eu; \
     printf '%s  /tmp/k3s\n' "$K3S_SHA256" | sha256sum -c -; \
     chmod 0755 /tmp/k3s; \
     mv /tmp/k3s /usr/bin/k3s
+
+# Install the verified full runtime at build time; boot never downloads binaries.
+COPY scripts/install-gvisor.sh /usr/libexec/install-gvisor
+RUN sh /usr/libexec/install-gvisor "$GVISOR_VERSION" "$TARGETARCH" "$GVISOR_SHA256" && \
+    rm /usr/libexec/install-gvisor
 
 # Official Kairos Factory flow. Alpine keeps OpenRC; model selects generic
 # amd64 or the Raspberry Pi kernel/firmware. Both stages use matching inputs.
@@ -82,5 +89,12 @@ COPY scripts/initrd-network.sh /usr/libexec/kairos-initrd-network
 COPY scripts/prepare-initrd.sh /usr/libexec/prepare-kairos-initrd
 RUN sh /usr/libexec/prepare-kairos-initrd
 
+# Prepare persistent K3s configuration before either OpenRC server/agent service.
+COPY scripts/gvisor.openrc /etc/init.d/gvisor
+COPY scripts/gvisor-config/ /usr/share/gvisor/
+RUN chmod 0755 /etc/init.d/gvisor && \
+    chmod 0644 /usr/share/gvisor/* && \
+    rc-update add gvisor boot
+
 COPY scripts/verify-image.sh /usr/libexec/verify-kairos-image
-RUN sh /usr/libexec/verify-kairos-image "$K3S_VERSION" "$TARGETARCH" "$IMAGE_VERSION" "$K3S_SHA256"
+RUN sh /usr/libexec/verify-kairos-image "$K3S_VERSION" "$TARGETARCH" "$IMAGE_VERSION" "$K3S_SHA256" "$GVISOR_VERSION"

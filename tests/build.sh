@@ -34,6 +34,7 @@ export PATH="$work/bin:$PATH" CALLS="$work/calls"
 # shellcheck source-path=SCRIPTDIR source=../images.env
 source "$root/images.env"
 selected_k3s="${K3S_AMD64%@*}"
+selected_gvisor="${GVISOR_AMD64%@*}"
 factory="${KAIROS_INIT#*:}"
 expected_factory="${factory%@*}"
 fingerprint="$(printf '%064d' 2)"
@@ -50,16 +51,19 @@ for arch in amd64 arm64; do
   test ! -e "$work/output/image-$arch.ref"
   grep -F -- "--tag example.invalid/image:$expected_factory-k3s-v9.99.0-k3s2-$arch" "$CALLS" >/dev/null
   grep -F -- '--build-arg K3S_VERSION=v9.99.0+k3s2' "$CALLS" >/dev/null
+  grep -F -- "--build-arg GVISOR_VERSION=${selected_gvisor#release-}" "$CALLS" >/dev/null
   grep -F -- 'buildx build --no-cache ' "$CALLS" >/dev/null
   grep -F -- '--build-arg BUILD_DAY=2026-12-30' "$CALLS" >/dev/null
   if [[ "$arch" = amd64 ]]; then
     grep -F -- '--build-arg MODEL=generic' "$CALLS" >/dev/null
     grep -F -- "--build-arg EFI_IMAGE=$EFI_AMD64" "$CALLS" >/dev/null
     grep -F -- '--build-arg EFI_ARCH=x86_64' "$CALLS" >/dev/null
+    grep -F -- "--build-arg GVISOR_SHA256=${GVISOR_AMD64##*@sha256:}" "$CALLS" >/dev/null
   else
     grep -F -- '--build-arg MODEL=rpi4' "$CALLS" >/dev/null
     grep -F -- "--build-arg EFI_IMAGE=$EFI_ARM64" "$CALLS" >/dev/null
     grep -F -- '--build-arg EFI_ARCH=arm64' "$CALLS" >/dev/null
+    grep -F -- "--build-arg GVISOR_SHA256=${GVISOR_ARM64##*@sha256:}" "$CALLS" >/dev/null
   fi
   : > "$CALLS"
 done
@@ -112,4 +116,32 @@ if ARCH=amd64 PUSH=false MEDIA=false bash "$work/build.sh" > "$work/log" 2>&1; t
 fi
 test ! -s "$CALLS"
 grep -F 'Expected pinned stable K3s release and SHA256' "$work/log" >/dev/null
+# Both runtime archives must come from the same stable point release.
+sed "s/^GVISOR_ARM64=${selected_gvisor}/GVISOR_ARM64=release-20990101.1/" "$root/images.env" > "$work/images.env"
+: > "$CALLS"
+if ARCH=amd64 PUSH=false MEDIA=false bash "$work/build.sh" > "$work/log" 2>&1; then
+  echo 'Build accepted mismatched gVisor releases' >&2
+  exit 1
+fi
+test ! -s "$CALLS"
+grep -F 'gVisor versions must match across architectures' "$work/log" >/dev/null
+
+for invalid in release-20990101.1-rc1 master latest release-20990101; do
+  sed "s/${selected_gvisor}/${invalid}/g" "$root/images.env" > "$work/images.env"
+  if ARCH=amd64 PUSH=false MEDIA=false bash "$work/build.sh" > "$work/log" 2>&1; then
+    echo "Build accepted unstable gVisor input: $invalid" >&2
+    exit 1
+  fi
+  test ! -s "$CALLS"
+  grep -F 'Expected pinned stable gVisor release and SHA256' "$work/log" >/dev/null
+done
+# Even an unselected architecture must retain a valid archive checksum.
+sed '/^GVISOR_ARM64=/s/@sha256:.*/@sha256:invalid/' "$root/images.env" > "$work/images.env"
+if ARCH=amd64 PUSH=false MEDIA=false bash "$work/build.sh" > "$work/log" 2>&1; then
+  echo 'Build accepted an invalid arm64 gVisor checksum' >&2
+  exit 1
+fi
+test ! -s "$CALLS"
+grep -F 'Expected pinned stable gVisor release and SHA256' "$work/log" >/dev/null
+
 printf 'Build publication tests passed\n'
