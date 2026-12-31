@@ -32,6 +32,9 @@ test ! -e /etc/runlevels/default/zram-init
 # re-execute sidecars without PATH lookup, runtime downloads or host mounts.
 /usr/libexec/gvisor/runsc --version | grep -Fx "runsc version release-$gvisor_version"
 test -x /usr/libexec/gvisor/containerd-shim-runsc-v1
+# A fresh process with only standard system paths must rediscover the shim.
+test "$(PATH=/usr/bin:/bin command -v containerd-shim-runsc-v1)" = /usr/bin/containerd-shim-runsc-v1
+test /usr/bin/containerd-shim-runsc-v1 -ef /usr/libexec/gvisor/containerd-shim-runsc-v1
 test -x /usr/libexec/gvisor/gvisor-bin/gvisor_sentry
 test -z "$(find /usr/libexec/gvisor -type f ! -perm -005 -print)"
 test -z "$(find /usr/libexec/gvisor -type d ! -perm -005 -print)"

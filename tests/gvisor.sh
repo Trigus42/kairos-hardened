@@ -8,6 +8,7 @@ mkdir -p "$work/bin" "$work/bundle/gvisor-bin" "$work/run"
 for name in runsc containerd-shim-runsc-v1 gvisor-bin/gvisor_sentry gvisor-bin/checkpointgofer gvisor-bin/runsc-netgofer; do
   printf 'release fixture: %s\n' "$name" > "$work/bundle/$name"
 done
+printf '#!/bin/sh\nprintf "shim-recovered\\n"\n' > "$work/bundle/containerd-shim-runsc-v1"
 chmod -R 0700 "$work/bundle"
 tar -cjf "$work/gvisor.tar.bz2" -C "$work/bundle" .
 checksum="$(sha256sum "$work/gvisor.tar.bz2" | cut -d ' ' -f 1)"
@@ -29,17 +30,37 @@ CURL
 chmod +x "$work/bin/curl"
 export PATH="$work/bin:$PATH" ARCHIVE="$work/gvisor.tar.bz2" DOWNLOAD_URL="$work/url"
 for arch in amd64 arm64; do
-  sh "$root/scripts/install-gvisor.sh" 20990101.2 "$arch" "$checksum" "$work/runtime-$arch" > "$work/log" 2>&1
+  shim_directory="$work/system-bin-$arch"
+  sh "$root/scripts/install-gvisor.sh" 20990101.2 "$arch" "$checksum" "$work/runtime-$arch" "$shim_directory/containerd-shim-runsc-v1" > "$work/log" 2>&1
+  test "$shim_directory/containerd-shim-runsc-v1" -ef "$work/runtime-$arch/containerd-shim-runsc-v1"
+  test "$(PATH="$shim_directory:/usr/bin:/bin" sh -c 'exec containerd-shim-runsc-v1')" = shim-recovered
   case "$arch" in amd64) release_arch=x86_64 ;; arm64) release_arch=aarch64 ;; esac
   grep -Fx "https://storage.googleapis.com/gvisor/releases/release/20990101.2/$release_arch/gvisor.tar.bz2" "$DOWNLOAD_URL" >/dev/null
   diff -r "$work/bundle" "$work/runtime-$arch"
   test -z "$(find "$work/runtime-$arch" -type f ! -perm -005 -print)"
   test -z "$(find "$work/runtime-$arch" -type d ! -perm -005 -print)"
 done
+# Never replace an unrelated executable in the canonical discovery location.
+mkdir "$work/foreign-bin"
+printf 'retain shim\n' > "$work/foreign-bin/containerd-shim-runsc-v1"
+if sh "$root/scripts/install-gvisor.sh" 20990101.2 amd64 "$checksum" "$work/foreign-runtime" "$work/foreign-bin/containerd-shim-runsc-v1" > "$work/log" 2>&1; then
+  echo 'Replaced an unrelated shim executable' >&2
+  exit 1
+fi
+grep -Fx 'retain shim' "$work/foreign-bin/containerd-shim-runsc-v1" >/dev/null
+test ! -e "$work/foreign-runtime"
+# A dangling link is a conflicting destination too, not a free filename.
+ln -s "$work/missing-shim" "$work/foreign-bin/dangling-shim"
+if sh "$root/scripts/install-gvisor.sh" 20990101.2 amd64 "$checksum" "$work/dangling-runtime" "$work/foreign-bin/dangling-shim" > "$work/log" 2>&1; then
+  echo 'Replaced an unrelated dangling shim link' >&2
+  exit 1
+fi
+test "$(readlink "$work/foreign-bin/dangling-shim")" = "$work/missing-shim"
+test ! -e "$work/dangling-runtime"
 # A wrong pinned checksum must refuse extraction and preserve existing content.
 mkdir "$work/rejected"
 printf 'retain\n' > "$work/rejected/existing"
-if sh "$root/scripts/install-gvisor.sh" 20990101.2 amd64 "$(printf '%064d' 0)" "$work/rejected" > "$work/log" 2>&1; then
+if sh "$root/scripts/install-gvisor.sh" 20990101.2 amd64 "$(printf '%064d' 0)" "$work/rejected" "$work/rejected-bin/containerd-shim-runsc-v1" > "$work/log" 2>&1; then
   echo 'Installed an archive with the wrong checksum' >&2
   exit 1
 fi
