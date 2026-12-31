@@ -5,6 +5,7 @@ version=${1:?gVisor point release}
 arch=${2:?target architecture}
 sha256=${3:?gVisor archive SHA256}
 destination=${4:-/usr/libexec/gvisor}
+shim_link=${5:-/usr/bin/containerd-shim-runsc-v1}
 case "$arch" in
     amd64) release_arch=x86_64 ;;
     arm64) release_arch=aarch64 ;;
@@ -30,5 +31,10 @@ test -s "$work/bundle/gvisor-bin/gvisor_sentry"
 find "$work/bundle" -type d -exec chmod 0755 {} +
 find "$work/bundle" -type f -exec chmod 0755 {} +
 test ! -e "$destination"
-mkdir -p "$(dirname "$destination")"
+test ! -e "$shim_link"
+test ! -L "$shim_link"
+mkdir -p "$(dirname "$destination")" "$(dirname "$shim_link")"
 mv "$work/bundle" "$destination"
+# containerd task recovery resolves runtime_type via PATH, not runtime_path.
+# Keep the full distribution together; expose only the shim's canonical name.
+ln -s "$destination/containerd-shim-runsc-v1" "$shim_link"
