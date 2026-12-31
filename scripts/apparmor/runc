@@ -1,0 +1,9 @@
+# Keep Alpine's named, unconfined runtime profile, including K3s's bundled runc.
+# Containerd permits signals from peer=runc; inheriting a shell label breaks stop.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile runc /{usr/{bin,sbin},var/lib/rancher/k3s/data/*/bin}/runc flags=(unconfined) {
+  userns,
+  include if exists <local/runc>
+}

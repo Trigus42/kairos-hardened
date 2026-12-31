@@ -21,6 +21,8 @@ k3s --version | grep -F "k3s version $expected_version "
 grep -Fx "KAIROS_SOFTWARE_VERSION=\"$expected_version\"" /etc/kairos-release
 grep -Fx "KAIROS_VERSION=\"$image_version\"" /etc/kairos-release
 test -e /etc/runlevels/boot/apparmor
+# Compile without loading host policy; installed OpenRC loads it at boot.
+apparmor_parser --skip-kernel-load --skip-cache /etc/apparmor.d/runc
 test -x /etc/init.d/iscsid
 test -x /etc/init.d/zram-init
 # Installing the package must not provision swap or mask /tmp by default.
