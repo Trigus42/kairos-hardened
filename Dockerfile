@@ -68,6 +68,10 @@ RUN apk add --no-cache apparmor apparmor-profiles apparmor-utils \
     printf 'num_devices=0\n' > /etc/conf.d/zram-init && \
     if [ "$TARGETARCH" = amd64 ]; then apk add --no-cache amd-ucode; fi
 
+# Alpine's runc attachment only covers /usr/bin; K3s executes its bundled runc.
+# Preserve the peer=runc label expected by containerd's signal receive policy.
+COPY scripts/apparmor/runc /etc/apparmor.d/runc
+
 # Alpine coreutils provides sort under /usr/bin, while LVM's packaged
 # blkdeactivate hard-codes /bin/sort. Keep its real dependency checks intact.
 RUN test -x /usr/bin/sort && test -x /bin/mountpoint && \
